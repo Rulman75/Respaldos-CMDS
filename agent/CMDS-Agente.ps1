@@ -88,17 +88,53 @@ function Get-UserTargetFolders {
     }
     $folders = @()
     $profileRoot = $env:USERPROFILE
+
+    # 1. Carpetas estándar del perfil local
     $candidates = @("Desktop", "Documents", "Downloads", "Pictures", "Favorites", "Contacts", "Links")
     foreach ($name in $candidates) {
         $p = Join-Path $profileRoot $name
         if (Test-Path $p) { $folders += (Get-Item $p) }
     }
-    # Outlook PST/OST y Firmas
+
+    # 2. Carpetas conocidas resueltas por Windows (detecta redirección automática a OneDrive / red)
+    foreach ($special in @("Desktop", "MyDocuments", "MyPictures", "Favorites")) {
+        try {
+            $sp = [Environment]::GetFolderPath($special)
+            if ($sp -and (Test-Path $sp)) { $folders += (Get-Item $sp) }
+        } catch { }
+    }
+
+    # 3. Carpetas OneDrive Corporativo y Personal (si existen)
+    foreach ($odVar in @($env:OneDriveCommercial, $env:OneDrive)) {
+        if ($odVar -and (Test-Path $odVar)) {
+            $folders += (Get-Item $odVar)
+        }
+    }
+    Get-ChildItem -Path $profileRoot -Directory -Filter "OneDrive*" -ErrorAction SilentlyContinue | ForEach-Object {
+        $folders += $_
+    }
+
+    # 4. Outlook PST/OST y Firmas
     $outlookPst = Join-Path $profileRoot "Documents\Archivos de Outlook"
     if (Test-Path $outlookPst) { $folders += (Get-Item $outlookPst) }
     $sigs = Join-Path $env:APPDATA "Microsoft\Signatures"
     if (Test-Path $sigs) { $folders += (Get-Item $sigs) }
-    return $folders | Sort-Object FullName -Unique
+
+    # Evitar duplicados y subcarpetas ya contenidas dentro de una carpeta padre (ej. OneDrive\Documentos si ya está OneDrive)
+    $unique = $folders | Sort-Object { $_.FullName.Length } | Select-Object -Unique
+    $result = @()
+    foreach ($f in $unique) {
+        $isChild = $false
+        foreach ($parent in $result) {
+            if ($f.FullName.StartsWith($parent.FullName.TrimEnd("\") + "\", [System.StringComparison]::OrdinalIgnoreCase) -or
+                $f.FullName.Equals($parent.FullName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $isChild = $true
+                break
+            }
+        }
+        if (-not $isChild) { $result += $f }
+    }
+    return $result
 }
 
 function Get-EstimatedFilesGB {
