@@ -17,6 +17,14 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.Net.Http
 
+# Evitar doble instancia simultánea del agente en el mismo equipo (previene choques en C:\CMDS-Backup-Temp)
+$script:AgentMutexCreated = $false
+$script:AgentMutex = New-Object System.Threading.Mutex($true, "Local\CMDS-Backup-Agent-SingleInstance", [ref]$script:AgentMutexCreated)
+if (-not $script:AgentMutexCreated) {
+    Write-Host "[INFO] Ya existe una instancia del agente CMDS ejecutándose en este equipo. Saliendo." -ForegroundColor Yellow
+    exit 0
+}
+
 if (-not (Test-Path $ConfigPath)) {
     Write-Host "[ERROR] No se encontró el archivo de configuración: $ConfigPath" -ForegroundColor Red
     exit 1
@@ -183,7 +191,17 @@ function Send-FileResumable {
     $client.Timeout = [TimeSpan]::FromMinutes(10)
     $client.DefaultRequestHeaders.Add("X-Agent-Token", $AgentToken)
 
-    $stream = [System.IO.File]::OpenRead($LocalPath)
+    # Abrir con FileShare.ReadWrite y reintentos breves por si Sophos Intercept X está escaneando el ZIP recién creado
+    $stream = $null
+    for ($openTry = 1; $openTry -le 5; $openTry++) {
+        try {
+            $stream = [System.IO.File]::Open($LocalPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            break
+        } catch {
+            if ($openTry -eq 5) { throw }
+            Start-Sleep -Seconds 2
+        }
+    }
     try {
         $buffer = New-Object byte[] $ChunkSizeBytes
         for ($i = 0; $i -lt $totalChunks; $i++) {
