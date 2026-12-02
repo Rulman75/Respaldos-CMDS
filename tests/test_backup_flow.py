@@ -231,3 +231,33 @@ def test_disk_safety_brake_blocks_new_jobs(client_and_storage):
     # Intentar encolar trabajo debe ser rechazado con 507 Insufficient Storage
     job_resp = client.post("/api/jobs", headers=headers, json={"device_ids": [dev_id]})
     assert job_resp.status_code == 507
+
+
+def test_user_disable_and_reset_password(client_and_storage):
+    client, _, _ = client_and_storage
+    headers = auth_headers(client)
+
+    # Crear operador
+    u = client.post(
+        "/api/users",
+        headers=headers,
+        json={"username": "op1", "full_name": "Operador Uno", "password": "Password123", "role": "operador"},
+    )
+    assert u.status_code == 201
+    uid = u.json()["id"]
+
+    # Deshabilitar usuario -> login debe fallar (401)
+    dis = client.patch(f"/api/users/{uid}/status", headers=headers, json={"is_active": False})
+    assert dis.status_code == 200
+    assert client.post("/api/auth/login", json={"username": "op1", "password": "Password123"}).status_code == 401
+
+    # Rehabilitar y resetear clave
+    ena = client.patch(f"/api/users/{uid}/status", headers=headers, json={"is_active": True})
+    assert ena.status_code == 200
+    rst = client.post(f"/api/users/{uid}/reset-password", headers=headers, json={"new_password": "NuevaClave2026"})
+    assert rst.status_code == 200
+
+    # Clave antigua falla, nueva funciona
+    assert client.post("/api/auth/login", json={"username": "op1", "password": "Password123"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "op1", "password": "NuevaClave2026"}).status_code == 200
+

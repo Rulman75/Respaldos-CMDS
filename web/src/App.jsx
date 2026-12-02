@@ -211,6 +211,37 @@ export default function App() {
     }
   }
 
+  async function handleToggleUserStatus(u) {
+    try {
+      await apiRequest(`/api/users/${u.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_active: !u.is_active }),
+      })
+      notify(`Usuario '${u.username}' ${u.is_active ? 'deshabilitado' : 'habilitado'}`)
+      setUsers(await apiRequest('/api/users'))
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleResetUserPassword(u) {
+    const newPass = window.prompt(`Ingresa la nueva contraseña para '${u.username}' (mínimo 6 caracteres):`)
+    if (!newPass) return
+    if (newPass.length < 6) {
+      setError('La contraseña debe tener al menos 6 caracteres')
+      return
+    }
+    try {
+      await apiRequest(`/api/users/${u.id}/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({ new_password: newPass }),
+      })
+      notify(`Contraseña de '${u.username}' restablecida correctamente`)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
   if (!user) {
     return (
       <div className="login-shell">
@@ -400,6 +431,122 @@ export default function App() {
                   {summary.jobs_by_status.COMPLETADO || 0}
                 </div>
                 <div className="kpi-sub">{summary.total_backed_up_gb} GB verificados</div>
+              </div>
+            </div>
+
+            <div className="dash-charts-grid">
+              {disk && (() => {
+                const total = Math.max(0.01, disk.total_gb)
+                const backupGb = Math.min(disk.used_gb, summary.total_backed_up_gb || 0)
+                const otherUsedGb = Math.max(0, Number((disk.used_gb - backupGb).toFixed(2)))
+                const freeGb = Math.max(0, disk.free_gb)
+                const r = 64
+                const circ = 2 * Math.PI * r
+                const backupLen = (backupGb / total) * circ
+                const otherLen = (otherUsedGb / total) * circ
+                const freeLen = (freeGb / total) * circ
+                return (
+                  <div className="card" style={{ marginBottom: 0 }}>
+                    <h3 style={{ marginTop: 0, marginBottom: 14 }}>Uso de Almacenamiento del Servidor</h3>
+                    <div className="donut-wrap">
+                      <svg width="168" height="168" viewBox="0 0 168 168" aria-label="Gráfico de almacenamiento">
+                        <circle cx="84" cy="84" r={r} fill="none" stroke="#e6eff6" strokeWidth="22" />
+                        <circle
+                          cx="84"
+                          cy="84"
+                          r={r}
+                          fill="none"
+                          stroke="#44babe"
+                          strokeWidth="22"
+                          strokeDasharray={`${freeLen} ${circ}`}
+                          strokeDashoffset="0"
+                          transform="rotate(-90 84 84)"
+                        />
+                        <circle
+                          cx="84"
+                          cy="84"
+                          r={r}
+                          fill="none"
+                          stroke="#f7a516"
+                          strokeWidth="22"
+                          strokeDasharray={`${otherLen} ${circ}`}
+                          strokeDashoffset={-freeLen}
+                          transform="rotate(-90 84 84)"
+                        />
+                        <circle
+                          cx="84"
+                          cy="84"
+                          r={r}
+                          fill="none"
+                          stroke="#006098"
+                          strokeWidth="22"
+                          strokeDasharray={`${backupLen} ${circ}`}
+                          strokeDashoffset={-(freeLen + otherLen)}
+                          transform="rotate(-90 84 84)"
+                        />
+                        <text x="84" y="80" textAnchor="middle" fontSize="22" fontWeight="800" fill="#002f4d">
+                          {disk.used_percent}%
+                        </text>
+                        <text x="84" y="99" textAnchor="middle" fontSize="11" fill="#6e849e">
+                          Ocupado
+                        </text>
+                      </svg>
+                      <div className="donut-legend">
+                        <div className="legend-item">
+                          <span className="legend-left">
+                            <span className="legend-dot" style={{ background: '#006098' }} />
+                            Respaldos CMDS
+                          </span>
+                          <b>{backupGb} GB</b>
+                        </div>
+                        <div className="legend-item">
+                          <span className="legend-left">
+                            <span className="legend-dot" style={{ background: '#f7a516' }} />
+                            Otros datos disco
+                          </span>
+                          <b>{otherUsedGb} GB</b>
+                        </div>
+                        <div className="legend-item">
+                          <span className="legend-left">
+                            <span className="legend-dot" style={{ background: '#44babe' }} />
+                            Espacio Libre
+                          </span>
+                          <b>{freeGb} GB</b>
+                        </div>
+                        <div style={{ borderTop: '1px solid #dce6f0', paddingTop: 8, fontSize: 12, color: '#6e849e' }}>
+                          Capacidad total: <b>{disk.total_gb} GB</b> • Pendiente est.:{' '}
+                          <b>{summary.estimated_pending_gb} GB</b>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })()}
+
+              <div className="card" style={{ marginBottom: 0 }}>
+                <h3 style={{ marginTop: 0, marginBottom: 14 }}>Distribución de Equipos Registrados</h3>
+                {[
+                  { key: 'SLEP', label: 'Traspaso SLEP', color: '#44babe' },
+                  { key: 'DESVINCULADO', label: 'Desvinculados', color: '#eb567e' },
+                  { key: 'CONTINUA', label: 'Continúan CMDS', color: '#006098' },
+                  { key: 'PENDIENTE', label: 'Pendientes de clasificar', color: '#f7a516' },
+                ].map((item) => {
+                  const count = summary.by_category[item.key] || 0
+                  const pct = summary.total_devices ? Math.round((count / summary.total_devices) * 100) : 0
+                  return (
+                    <div className="cat-bar-row" key={item.key}>
+                      <div className="cat-bar-head">
+                        <span>{item.label}</span>
+                        <b>
+                          {count} ({pct}%)
+                        </b>
+                      </div>
+                      <div className="cat-bar-track">
+                        <div className="cat-bar-fill" style={{ width: `${pct}%`, background: item.color }} />
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             </div>
 
@@ -792,6 +939,8 @@ export default function App() {
                     <th>Usuario</th>
                     <th>Nombre</th>
                     <th>Rol</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -802,6 +951,31 @@ export default function App() {
                       </td>
                       <td>{u.full_name}</td>
                       <td>{u.role}</td>
+                      <td>
+                        <span className={`badge ${u.is_active ? 'badge-COMPLETADO' : 'badge-ERROR'}`}>
+                          {u.is_active ? 'Activo' : 'Deshabilitado'}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => handleResetUserPassword(u)}
+                          >
+                            Resetear Clave
+                          </button>
+                          {u.id !== user.id && (
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${u.is_active ? 'btn-danger' : 'btn-accent'}`}
+                              onClick={() => handleToggleUserStatus(u)}
+                            >
+                              {u.is_active ? 'Deshabilitar' : 'Habilitar'}
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

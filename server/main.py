@@ -74,6 +74,14 @@ class CreateUserRequest(BaseModel):
     role: str = Field(default="operador")
 
 
+class UpdateUserStatusRequest(BaseModel):
+    is_active: bool
+
+
+class ResetPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=6, max_length=128)
+
+
 class DeviceRegisterRequest(BaseModel):
     hostname: str
     ip_address: Optional[str] = None
@@ -357,6 +365,43 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         db.commit()
         db.refresh(new_user)
         return {"id": new_user.id, "username": new_user.username, "full_name": new_user.full_name, "role": new_user.role}
+
+    @app.patch("/api/users/{user_id}/status")
+    def update_user_status(
+        user_id: int,
+        body: UpdateUserStatusRequest,
+        user: User = Depends(require_user),
+        db: Session = Depends(get_db),
+    ):
+        if user.role != "admin":
+            raise HTTPException(status_code=403, detail="Solo administradores pueden modificar usuarios")
+        target = db.query(User).filter(User.id == user_id).first()
+        if not target:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado")
+        if target.id == user.id and not body.is_active:
+            raise HTTPException(status_code=400, detail="No puedes deshabilitar tu propio usuario en sesión")
+        target.is_active = body.is_active
+        estado = "HABILITADO" if body.is_active else "DESHABILITADO"
+        log_audit(db, user.username, "USER_STATUS", target.username, f"Estado cambiado a {estado}")
+        db.commit()
+        return {"id": target.id, "username": target.username, "is_active": target.is_active}
+
+    @app.post("/api/users/{user_id}/reset-password")
+    def reset_user_password(
+        user_id: int,
+        body: ResetPasswordRequest,
+        user: User = Depends(require_user),
+        db: Session = Depends(get_db),
+    ):
+        if user.role != "admin":
+            raise HTTPException(status_code=403, detail="Solo administradores pueden resetear contraseñas")
+        target = db.query(User).filter(User.id == user_id).first()
+        if not target:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado")
+        target.password_hash = hash_password(body.new_password)
+        log_audit(db, user.username, "RESET_PASSWORD", target.username, "Contraseña restablecida por administrador")
+        db.commit()
+        return {"status": "ok", "username": target.username}
 
     # --- Dashboard & Settings ---
     @app.get("/api/dashboard/summary")
