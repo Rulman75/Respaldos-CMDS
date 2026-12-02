@@ -198,13 +198,41 @@ function Send-FileResumable {
             $chunkHash = Get-BytesSha256 -Bytes $chunkBytes
 
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Put, "$ServerUrl/api/agent/uploads/$uploadId/chunk/$i")
-            $req.Headers.Add("X-Chunk-SHA256", $chunkHash)
-            $req.Content = New-Object System.Net.Http.ByteArrayContent(,$chunkBytes)
-            $resp = $client.SendAsync($req).GetAwaiter().GetResult()
-            if (-not $resp.IsSuccessStatusCode) {
-                $errBody = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-                throw "Error subiendo bloque $i ($($resp.StatusCode)): $errBody"
+            $maxRetries = 5
+            $sent = $false
+            $lastErr = ""
+            for ($attempt = 1; $attempt -le $maxRetries; $attempt++) {
+                $req = $null
+                $resp = $null
+                try {
+                    $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Put, "$ServerUrl/api/agent/uploads/$uploadId/chunk/$i")
+                    $req.Headers.Add("X-Chunk-SHA256", $chunkHash)
+                    $req.Content = New-Object System.Net.Http.ByteArrayContent(,$chunkBytes)
+                    $resp = $client.SendAsync($req).GetAwaiter().GetResult()
+                    if ($resp.IsSuccessStatusCode) {
+                        $sent = $true
+                        break
+                    }
+                    $statusCode = [int]$resp.StatusCode
+                    $errBody = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                    $lastErr = "HTTP $statusCode : $errBody"
+                    # Si el trabajo fue pausado o cancelado (409) o freno de disco (507), no reintentar
+                    if ($statusCode -in @(409, 507)) {
+                        throw "Transferencia detenida ($statusCode): $errBody"
+                    }
+                } catch {
+                    $lastErr = $_.Exception.Message
+                    if ($lastErr -like "Transferencia detenida*") { throw }
+                } finally {
+                    if ($resp) { $resp.Dispose() }
+                    if ($req) { $req.Dispose() }
+                }
+                if ($attempt -lt $maxRetries) {
+                    Start-Sleep -Seconds (3 * $attempt)
+                }
+            }
+            if (-not $sent) {
+                throw "Error subiendo bloque $i tras $maxRetries intentos: $lastErr"
             }
             $sw.Stop()
 
