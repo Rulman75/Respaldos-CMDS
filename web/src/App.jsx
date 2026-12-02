@@ -574,7 +574,6 @@ export default function App() {
                 <tr>
                   <th>ID</th>
                   <th>Equipo / Usuario</th>
-                  <th>Categoría</th>
                   <th>Perfil</th>
                   <th>Estado</th>
                   <th>Progreso</th>
@@ -586,7 +585,7 @@ export default function App() {
               <tbody>
                 {jobs.length === 0 ? (
                   <tr>
-                    <td colSpan={9} style={{ textAlign: 'center', color: '#64748b', padding: 28 }}>
+                    <td colSpan={8} style={{ textAlign: 'center', color: '#64748b', padding: 28 }}>
                       No hay trabajos de respaldo en cola o finalizados.
                     </td>
                   </tr>
@@ -599,9 +598,6 @@ export default function App() {
                         <div style={{ fontSize: 11, color: '#64748b' }}>
                           {j.ad_user} • {j.department}
                         </div>
-                      </td>
-                      <td>
-                        <span className={`badge badge-${j.category_snapshot}`}>{j.category_snapshot}</span>
                       </td>
                       <td>{j.profile}</td>
                       <td>
