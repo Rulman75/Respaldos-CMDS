@@ -35,6 +35,16 @@ $ServerUrl = $Config.server_url.TrimEnd("/")
 $AgentToken = $Config.agent_token
 $PollSeconds = if ($Config.poll_interval_seconds) { [int]$Config.poll_interval_seconds } else { 10 }
 $WorkDir = "C:\CMDS-Backup-Temp"
+New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
+$LogFile = Join-Path $WorkDir "agente.log"
+
+function Write-AgentLog {
+    param([string]$Message, [string]$Level = "INFO")
+    $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] [$Level] $Message"
+    try { Add-Content -Path $LogFile -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue } catch { }
+    $color = switch ($Level) { "ERROR" { "Red" } "WARN" { "Yellow" } "OK" { "Green" } default { "Cyan" } }
+    Write-Host $line -ForegroundColor $color
+}
 
 # Configurar TLS 1.2+ (requerido en Windows 10 / Server 2016)
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
@@ -270,6 +280,101 @@ function Send-FileResumable {
     return @{ path = $RelativePath; size = $totalSize; sha256 = $fileSha256 }
 }
 
+function Backup-FolderInVolumes {
+    param(
+        [int]$JobId,
+        [System.IO.DirectoryInfo]$Folder,
+        [string]$JobWorkDir,
+        [int]$ChunkBytes,
+        [int]$BandwidthMbps,
+        [long]$MaxVolumeBytes = 1073741824, # 1 GB por paquete para no llenar el disco C: del cliente
+        [int]$MaxFilesPerVolume = 5000
+    )
+    $safeName = ($Folder.Name -replace "[^A-Za-z0-9._-]", "_")
+    $rootLen = $Folder.FullName.TrimEnd("\").Length + 1
+    $excludedDirs = @("\node_modules\", "\.venv\", "\venv\", "\.git\", "\__pycache__\", "\AppData\Local\Temp\")
+
+    Write-AgentLog "Escaneando y respaldando en volúmenes de 1 GB: $($Folder.FullName)"
+    $partNum = 1
+    $currentBytes = 0L
+    $currentCount = 0
+    $skippedCount = 0
+    $items = @()
+    $totalUploaded = 0L
+
+    $zipPath = Join-Path $JobWorkDir ("{0}_part{1:D3}.zip" -f $safeName, $partNum)
+    if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
+    $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+
+    $flushVolume = {
+        if ($zip) { $zip.Dispose(); $zip = $null }
+        if ($currentCount -gt 0 -and (Test-Path $zipPath) -and ((Get-Item $zipPath).Length -gt 0)) {
+            $relName = Split-Path $zipPath -Leaf
+            Write-AgentLog "Subiendo $relName ($currentCount archivos)..."
+            $res = Send-FileResumable -JobId $JobId -LocalPath $zipPath -RelativePath $relName -ArtifactType "ARCHIVO" -ChunkSizeBytes $ChunkBytes -BandwidthMbps $BandwidthMbps
+            $items += $res
+            $totalUploaded += $res.size
+        }
+        if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
+    }
+
+    try {
+        Get-ChildItem -Path $Folder.FullName -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            $file = $_
+            $full = $file.FullName
+
+            # Excluir temporales y directorios de dependencias pesadas
+            if ($file.Name -like "*.tmp" -or $file.Name -like "~$*" -or $file.Name -eq "desktop.ini" -or $file.Name -eq "thumbs.db") {
+                return
+            }
+            foreach ($ex in $excludedDirs) {
+                if ($full.IndexOf($ex, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return }
+            }
+
+            try {
+                $entryName = $full.Substring($rootLen).Replace("\", "/")
+                # Abrir en solo lectura compartida para tolerar archivos abiertos
+                $fs = [System.IO.File]::Open($full, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                try {
+                    $entry = $zip.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Fastest)
+                    $es = $entry.Open()
+                    try {
+                        $fs.CopyTo($es)
+                    } finally {
+                        $es.Dispose()
+                    }
+                } finally {
+                    $fs.Dispose()
+                }
+                $currentBytes += $file.Length
+                $currentCount++
+            } catch {
+                $skippedCount++
+            }
+
+            if ($currentBytes -ge $MaxVolumeBytes -or $currentCount -ge $MaxFilesPerVolume) {
+                . $flushVolume
+                $partNum++
+                $currentBytes = 0L
+                $currentCount = 0
+                $zipPath = Join-Path $JobWorkDir ("{0}_part{1:D3}.zip" -f $safeName, $partNum)
+                if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
+                $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+            }
+        }
+
+        . $flushVolume
+    } finally {
+        if ($zip) { $zip.Dispose() }
+        if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
+    }
+
+    if ($skippedCount -gt 0) {
+        Write-AgentLog "Carpeta $safeName completada ($skippedCount archivos omitidos por bloqueo/permisos)." "WARN"
+    }
+    return @{ items = $items; bytes = $totalUploaded }
+}
+
 function Execute-BackupJob {
     param($Job)
     $jobId = [int]$Job.id
@@ -277,7 +382,7 @@ function Execute-BackupJob {
     $chunkBytes = [int]$Job.chunk_size_bytes
     $bw = [int]$Job.bandwidth_limit_mbps
 
-    Write-Host "`n[TRABAJO #$jobId] Iniciando respaldo | Perfil: $profile | Límite: $bw MB/s" -ForegroundColor Cyan
+    Write-AgentLog "[TRABAJO #$jobId] Iniciando respaldo | Perfil: $profile | Límite: $bw MB/s"
     $jobWorkDir = Join-Path $WorkDir "job_$jobId"
     New-Item -ItemType Directory -Path $jobWorkDir -Force | Out-Null
 
@@ -285,38 +390,13 @@ function Execute-BackupJob {
     $totalUploadedBytes = 0L
 
     try {
-        # 1. Respaldo de archivos de usuario (comprimido por carpeta)
+        # 1. Respaldo de archivos de usuario en volúmenes de máximo 1 GB (nunca llena disco C: ni falla en carpetas de 240+ GB)
         if ($profile -in @("SOLO_ARCHIVOS", "HIBRIDO")) {
             $folders = Get-UserTargetFolders
             foreach ($folder in $folders) {
-                $safeName = ($folder.Name -replace "[^A-Za-z0-9._-]", "_")
-                $zipPath = Join-Path $jobWorkDir "$safeName.zip"
-                if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-                Write-Host "  -> Empaquetando (solo lectura): $($folder.FullName)"
-                try {
-                    [System.IO.Compression.ZipFile]::CreateFromDirectory($folder.FullName, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-                } catch {
-                    # Si algún archivo está bloqueado o hay junctions, limpiar el ZIP parcial, copiar los accesibles a staging y comprimir
-                    if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
-                    $stage = Join-Path $jobWorkDir "stage_$safeName"
-                    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
-                    New-Item -ItemType Directory -Path $stage -Force | Out-Null
-                    $null = & robocopy $folder.FullName $stage /E /R:1 /W:1 /XJ /XF "*.tmp" "~*" "desktop.ini" "thumbs.db" /NFL /NDL /NJH /NJS
-                    if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
-                    $hasFiles = (Get-ChildItem -Path $stage -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)
-                    if ($hasFiles) {
-                        [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-                    }
-                    Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
-                }
-
-                if ((Test-Path $zipPath) -and ((Get-Item $zipPath).Length -gt 0)) {
-                    Write-Host "  -> Subiendo $safeName.zip con verificación SHA-256..."
-                    $res = Send-FileResumable -JobId $jobId -LocalPath $zipPath -RelativePath "$safeName.zip" -ArtifactType "ARCHIVO" -ChunkSizeBytes $chunkBytes -BandwidthMbps $bw
-                    $manifestItems += $res
-                    $totalUploadedBytes += $res.size
-                    Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
-                }
+                $r = Backup-FolderInVolumes -JobId $jobId -Folder $folder -JobWorkDir $jobWorkDir -ChunkBytes $chunkBytes -BandwidthMbps $bw
+                $manifestItems += $r.items
+                $totalUploadedBytes += $r.bytes
             }
         }
 
@@ -363,10 +443,10 @@ function Execute-BackupJob {
             files_count     = $manifestItems.Count
             total_bytes     = $totalUploadedBytes
         }
-        Write-Host "[OK] Respaldo #$jobId completado! Acta generada: $($completeResp.acta_code)" -ForegroundColor Green
+        Write-AgentLog "[OK] Respaldo #$jobId completado! Acta generada: $($completeResp.acta_code)" "OK"
     } catch {
         $errMsg = $_.Exception.Message
-        Write-Host "[ERROR] Fallo en respaldo #$jobId : $errMsg" -ForegroundColor Red
+        Write-AgentLog "[ERROR] Fallo en respaldo #$jobId : $errMsg" "ERROR"
         try {
             $null = Invoke-ApiJson -Method "POST" -Path "/api/agent/jobs/$jobId/fail" -Body @{ error_message = $errMsg }
         } catch { }
