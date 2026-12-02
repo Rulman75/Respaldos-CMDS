@@ -69,4 +69,12 @@ def load_settings(config_path: Path | None = None) -> Settings:
     return settings
 
 
+def save_settings(cfg: Settings, config_path: Path | None = None) -> None:
+    if os.environ.get("CMDS_TESTING"):
+        return
+    path = config_path or Path(os.environ.get("CMDS_CONFIG_PATH", str(DEFAULT_CONFIG_PATH)))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(cfg.model_dump_json(indent=2), encoding="utf-8")
+
+
 settings = load_settings()

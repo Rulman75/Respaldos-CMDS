@@ -21,7 +21,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from server.auth import create_access_token, decode_access_token, hash_password, verify_password
-from server.config import BASE_DIR, Settings, settings as default_settings
+from server.config import BASE_DIR, Settings, save_settings, settings as default_settings
 from server.models import AuditLog, BackupJob, Device, UploadSession, User, create_session_factory, utcnow
 from server.pdf_generator import generate_acta_pdf
 
@@ -456,6 +456,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             cfg.default_bandwidth_mbps = max(1, min(1000, body.default_bandwidth_mbps))
         if body.public_url is not None:
             cfg.public_url = body.public_url.rstrip("/")
+        save_settings(cfg)
         log_audit(db, user.username, "UPDATE_SETTINGS", "server", body.model_dump_json(exclude_none=True))
         db.commit()
         return {"status": "ok"}
