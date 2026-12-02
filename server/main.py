@@ -610,6 +610,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         elif action == "resume" and job.status in ("PAUSADO", "ERROR"):
             job.status = "EN_COLA"
             job.error_message = None
+            job.bandwidth_limit_mbps = cfg.default_bandwidth_mbps
         elif action == "cancel" and job.status not in ("COMPLETADO",):
             job.status = "CANCELADO"
         else:
