@@ -246,11 +246,24 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         }
 
     def serialize_job(j: BackupJob) -> dict:
-        progress = (
-            round(min(100.0, (j.uploaded_bytes / j.total_bytes) * 100), 1)
-            if j.total_bytes
-            else (100.0 if j.status == "COMPLETADO" else 0.0)
-        )
+        est_gb = 0.0
+        if j.device:
+            if j.profile in ("IMAGEN_COMPLETA", "HIBRIDO"):
+                est_gb = round((j.device.disk_used_gb or 0.0) * 0.55, 2)
+            else:
+                est_gb = round((j.device.estimated_files_gb or 0.0) * 0.75, 2)
+        estimated_bytes = int(est_gb * (1024**3))
+        uploaded = j.uploaded_bytes or 0
+        known_total = j.total_bytes or 0
+        if j.status == "COMPLETADO":
+            display_total = known_total or uploaded
+            progress = 100.0
+        else:
+            display_total = max(known_total, estimated_bytes)
+            if display_total > 0:
+                progress = round(min(99.0, (uploaded / display_total) * 100), 1)
+            else:
+                progress = 0.0
         return {
             "id": j.id,
             "device_id": j.device_id,
@@ -261,8 +274,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "category_snapshot": j.category_snapshot,
             "profile": j.profile,
             "status": j.status,
-            "total_bytes": j.total_bytes,
-            "uploaded_bytes": j.uploaded_bytes,
+            "total_bytes": known_total,
+            "estimated_bytes": estimated_bytes,
+            "display_total_bytes": display_total,
+            "uploaded_bytes": uploaded,
             "progress_percent": progress,
             "files_count": j.files_count,
             "bandwidth_limit_mbps": j.bandwidth_limit_mbps,

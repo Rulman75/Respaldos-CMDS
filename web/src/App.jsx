@@ -578,7 +578,7 @@ export default function App() {
                   <th>Perfil</th>
                   <th>Estado</th>
                   <th>Progreso</th>
-                  <th>Volumen</th>
+                  <th>Transferido / Total</th>
                   <th>SHA-256 / Acta</th>
                   <th>Control</th>
                 </tr>
@@ -617,8 +617,12 @@ export default function App() {
                         <span>{j.progress_percent}%</span>
                       </td>
                       <td>
-                        {formatBytes(j.uploaded_bytes)}
-                        <div style={{ fontSize: 11, color: '#64748b' }}>{j.files_count} archivos</div>
+                        <b>{formatBytes(j.uploaded_bytes)}</b>
+                        {' / '}
+                        <span>{formatBytes(j.display_total_bytes || j.total_bytes)}</span>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>
+                          {j.files_count} paquetes {j.status === 'EN_PROGRESO' ? '(estimado)' : ''}
+                        </div>
                       </td>
                       <td className="mono">
                         {j.manifest_sha256 ? `${j.manifest_sha256.slice(0, 14)}...` : '—'}
