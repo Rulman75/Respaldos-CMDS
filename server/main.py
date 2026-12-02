@@ -599,7 +599,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 "verify_ssl": False,
             }
             zf.writestr("CMDS-Agente-Portatil/agent_config.json", json.dumps(agent_cfg, indent=2))
-            for fname in ("CMDS-Agente.ps1", "Iniciar-Respaldo.bat", "cmds_agent.py", "README_AGENTE.txt"):
+            for fname in ("CMDS-Agente.ps1", "Iniciar-Respaldo.bat", "Iniciar-Respaldo-Oculto.bat", "cmds_agent.py", "README_AGENTE.txt"):
                 fpath = agent_dir / fname
                 if fpath.exists():
                     zf.write(fpath, arcname=f"CMDS-Agente-Portatil/{fname}")

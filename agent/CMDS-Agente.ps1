@@ -214,11 +214,17 @@ function Execute-BackupJob {
                 try {
                     [System.IO.Compression.ZipFile]::CreateFromDirectory($folder.FullName, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
                 } catch {
-                    # Si algún archivo está bloqueado, copiar los accesibles a staging y comprimir
+                    # Si algún archivo está bloqueado o hay junctions, limpiar el ZIP parcial, copiar los accesibles a staging y comprimir
+                    if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
                     $stage = Join-Path $jobWorkDir "stage_$safeName"
+                    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
                     New-Item -ItemType Directory -Path $stage -Force | Out-Null
                     $null = & robocopy $folder.FullName $stage /E /R:1 /W:1 /XJ /XF "*.tmp" "~*" "desktop.ini" "thumbs.db" /NFL /NDL /NJH /NJS
-                    [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+                    if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
+                    $hasFiles = (Get-ChildItem -Path $stage -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)
+                    if ($hasFiles) {
+                        [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+                    }
                     Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
                 }
 
