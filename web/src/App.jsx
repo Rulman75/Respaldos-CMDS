@@ -1,0 +1,809 @@
+import React, { useEffect, useState, useCallback } from 'react'
+import { apiRequest, downloadWithAuth, getToken, setToken } from './api.js'
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let v = Number(bytes)
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v.toFixed(2)} ${units[i]}`
+}
+
+export default function App() {
+  const [user, setUser] = useState(null)
+  const [tab, setTab] = useState('dashboard')
+  const [summary, setSummary] = useState(null)
+  const [devices, setDevices] = useState([])
+  const [jobs, setJobs] = useState([])
+  const [audit, setAudit] = useState([])
+  const [users, setUsers] = useState([])
+  const [selectedIds, setSelectedIds] = useState([])
+  const [filterCat, setFilterCat] = useState('')
+  const [search, setSearch] = useState('')
+  const [bulkCat, setBulkCat] = useState('SLEP')
+  const [bulkProfile, setBulkProfile] = useState('SOLO_ARCHIVOS')
+  const [message, setMessage] = useState(null)
+  const [error, setError] = useState(null)
+
+  // Login form
+  const [loginUser, setLoginUser] = useState('admin')
+  const [loginPass, setLoginPass] = useState('')
+
+  // New user form
+  const [newUser, setNewUser] = useState({ username: '', full_name: '', password: '', role: 'operador' })
+  // Settings form
+  const [cfgForm, setCfgForm] = useState({
+    min_free_disk_gb: 200,
+    max_concurrent_jobs: 6,
+    default_bandwidth_mbps: 10,
+    public_url: '',
+  })
+
+  const notify = (msg) => {
+    setError(null)
+    setMessage(msg)
+    setTimeout(() => setMessage(null), 5000)
+  }
+
+  const loadAll = useCallback(async () => {
+    if (!getToken()) return
+    try {
+      const [me, sum, devs, jbs] = await Promise.all([
+        apiRequest('/api/auth/me'),
+        apiRequest('/api/dashboard/summary'),
+        apiRequest(`/api/devices?${new URLSearchParams({ ...(filterCat ? { category: filterCat } : {}), ...(search ? { search } : {}) })}`),
+        apiRequest('/api/jobs'),
+      ])
+      setUser(me)
+      setSummary(sum)
+      setDevices(devs)
+      setJobs(jbs)
+      setCfgForm({
+        min_free_disk_gb: sum.settings.min_free_disk_gb,
+        max_concurrent_jobs: sum.settings.max_concurrent_jobs,
+        default_bandwidth_mbps: sum.settings.default_bandwidth_mbps,
+        public_url: sum.settings.public_url,
+      })
+      if (tab === 'audit') {
+        setAudit(await apiRequest('/api/audit'))
+      }
+      if (tab === 'settings' && me.role === 'admin') {
+        setUsers(await apiRequest('/api/users'))
+      }
+    } catch (e) {
+      setError(e.message)
+      if (!getToken()) setUser(null)
+    }
+  }, [filterCat, search, tab])
+
+  useEffect(() => {
+    if (getToken()) {
+      loadAll()
+      const timer = setInterval(loadAll, 5000)
+      return () => clearInterval(timer)
+    }
+  }, [loadAll])
+
+  async function handleLogin(e) {
+    e.preventDefault()
+    setError(null)
+    try {
+      const data = await apiRequest('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: loginUser, password: loginPass }),
+      })
+      setToken(data.access_token)
+      setUser(data.user)
+      setLoginPass('')
+      await loadAll()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  function handleLogout() {
+    setToken('')
+    setUser(null)
+    setSummary(null)
+  }
+
+  function toggleSelect(id) {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  function toggleSelectAll() {
+    if (selectedIds.length === devices.length) setSelectedIds([])
+    else setSelectedIds(devices.map((d) => d.id))
+  }
+
+  async function handleBulkClassify() {
+    if (!selectedIds.length) return
+    try {
+      const res = await apiRequest('/api/devices/bulk-classify', {
+        method: 'POST',
+        body: JSON.stringify({
+          device_ids: selectedIds,
+          category: bulkCat,
+          backup_profile: bulkProfile,
+        }),
+      })
+      notify(`Actualizados ${res.updated} equipos (${bulkCat} / ${bulkProfile})`)
+      setSelectedIds([])
+      await loadAll()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleStartBackups(ids) {
+    if (!ids.length) return
+    try {
+      const res = await apiRequest('/api/jobs', {
+        method: 'POST',
+        body: JSON.stringify({ device_ids: ids }),
+      })
+      notify(`Se encolaron ${res.count} trabajos de respaldo`)
+      setSelectedIds([])
+      setTab('jobs')
+      await loadAll()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleUpdateDevice(deviceId, patch) {
+    try {
+      await apiRequest(`/api/devices/${deviceId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      })
+      await loadAll()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleJobAction(jobId, action) {
+    try {
+      await apiRequest(`/api/jobs/${jobId}/${action}`, { method: 'POST' })
+      notify(`Trabajo #${jobId}: acción '${action}' aplicada`)
+      await loadAll()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleSaveSettings(e) {
+    e.preventDefault()
+    try {
+      await apiRequest('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          min_free_disk_gb: Number(cfgForm.min_free_disk_gb),
+          max_concurrent_jobs: Number(cfgForm.max_concurrent_jobs),
+          default_bandwidth_mbps: Number(cfgForm.default_bandwidth_mbps),
+          public_url: cfgForm.public_url,
+        }),
+      })
+      notify('Configuración del servidor guardada')
+      await loadAll()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleCreateUser(e) {
+    e.preventDefault()
+    try {
+      await apiRequest('/api/users', {
+        method: 'POST',
+        body: JSON.stringify(newUser),
+      })
+      notify(`Usuario '${newUser.username}' creado`)
+      setNewUser({ username: '', full_name: '', password: '', role: 'operador' })
+      setUsers(await apiRequest('/api/users'))
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  if (!user) {
+    return (
+      <div className="login-shell">
+        <div className="brand-ribbon">
+          <div className="seg-blue" />
+          <div className="seg-teal" />
+          <div className="seg-amber" />
+          <div className="seg-pink" />
+        </div>
+        <div className="login-center">
+          <form className="login-card" onSubmit={handleLogin}>
+            <div className="brand-ribbon">
+              <div className="seg-blue" />
+              <div className="seg-teal" />
+              <div className="seg-amber" />
+              <div className="seg-pink" />
+            </div>
+            <div className="login-card-body">
+              <img src="/logo-cmds-color.png" alt="CMDS Antofagasta" className="login-logo" />
+              <h1>CMDS Backup Manager</h1>
+              <p>Casa Central — Respaldo Multi-VLAN (SLEP / Desvinculaciones / Continuidad)</p>
+              {error && <div className="alert alert-danger">{error}</div>}
+              <div className="form-group">
+                <label>Usuario Local</label>
+                <input
+                  className="input"
+                  value={loginUser}
+                  onChange={(e) => setLoginUser(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label>Contraseña</label>
+                <input
+                  className="input"
+                  type="password"
+                  value={loginPass}
+                  onChange={(e) => setLoginPass(e.target.value)}
+                  placeholder="Ingresa tu contraseña"
+                  required
+                />
+              </div>
+              <button className="btn btn-primary" style={{ width: '100%' }} type="submit">
+                Iniciar Sesión
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    )
+  }
+
+  const disk = summary?.disk
+
+  return (
+    <div className="app-frame">
+      <div className="brand-ribbon">
+        <div className="seg-blue" />
+        <div className="seg-teal" />
+        <div className="seg-amber" />
+        <div className="seg-pink" />
+      </div>
+      <div className="app-layout">
+        <aside className="sidebar">
+          <div className="brand">
+            <img src="/logo-cmds-negativo.png" alt="CMDS Antofagasta" className="brand-logo" />
+            <div className="brand-sub">Respaldos Casa Central</div>
+          </div>
+
+        <nav className="nav">
+          <button className={tab === 'dashboard' ? 'active' : ''} onClick={() => setTab('dashboard')}>
+            Resumen General
+          </button>
+          <button className={tab === 'devices' ? 'active' : ''} onClick={() => setTab('devices')}>
+            Equipos ({summary?.total_devices ?? 0})
+          </button>
+          <button className={tab === 'jobs' ? 'active' : ''} onClick={() => setTab('jobs')}>
+            Cola y Actas PDF ({jobs.length})
+          </button>
+          <button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>
+            Auditoría
+          </button>
+          {user.role === 'admin' && (
+            <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
+              Configuración y Usuarios
+            </button>
+          )}
+        </nav>
+
+        {disk && (
+          <div className="sidebar-disk">
+            <div style={{ fontWeight: 700, color: '#fff' }}>Almacenamiento Servidor</div>
+            <div className="disk-bar">
+              <div
+                className={`disk-bar-fill ${disk.safety_brake_active ? 'danger' : ''}`}
+                style={{ width: `${Math.min(100, disk.used_percent)}%` }}
+              />
+            </div>
+            <div>
+              Libre: <b>{disk.free_gb} GB</b> / {disk.total_gb} GB
+            </div>
+            <div style={{ color: '#94a3b8', marginTop: 4 }}>
+              Freno seguridad: {disk.min_free_disk_gb} GB
+            </div>
+          </div>
+        )}
+      </aside>
+
+      <main className="main-content">
+        <div className="topbar">
+          <div>
+            <h1>
+              {tab === 'dashboard' && 'Panel de Control de Respaldos'}
+              {tab === 'devices' && 'Inventario y Clasificación de Equipos'}
+              {tab === 'jobs' && 'Cola de Respaldos y Actas de Custodia'}
+              {tab === 'audit' && 'Registro de Auditoría'}
+              {tab === 'settings' && 'Configuración del Servidor y Usuarios'}
+            </h1>
+          </div>
+          <div className="topbar-actions">
+            <button
+              className="btn btn-accent"
+              onClick={() => downloadWithAuth('/api/download/agent-bundle', 'CMDS-Agente-Portatil.zip')}
+            >
+              Descargar Agente Portátil (.zip)
+            </button>
+            <span style={{ color: '#64748b', fontSize: 13 }}>
+              {user.full_name} ({user.role})
+            </span>
+            <button className="btn btn-sm" onClick={handleLogout}>
+              Salir
+            </button>
+          </div>
+        </div>
+
+        {disk?.safety_brake_active && (
+          <div className="alert alert-danger">
+            <b>Freno de Seguridad Activo:</b> El espacio libre en el servidor ({disk.free_gb} GB) está por debajo
+            del mínimo configurado ({disk.min_free_disk_gb} GB). Libera espacio o archiva lotes completados para
+            reanudar la cola.
+          </div>
+        )}
+
+        {summary && disk && summary.estimated_pending_gb > disk.free_gb && (
+          <div className="alert alert-warning">
+            <b>Alerta de Capacidad Estimada:</b> Los equipos registrados requieren aproximadamente{' '}
+            <b>{summary.estimated_pending_gb} GB</b> y el disco actual dispone de <b>{disk.free_gb} GB</b> libres.
+            Planifica el respaldo por lotes o prioriza el perfil <i>SOLO_ARCHIVOS</i> donde corresponda.
+          </div>
+        )}
+
+        {message && <div className="alert alert-success">{message}</div>}
+        {error && <div className="alert alert-danger">{error}</div>}
+
+        {tab === 'dashboard' && summary && (
+          <>
+            <div className="kpi-grid">
+              <div className="kpi">
+                <div className="kpi-label">Total Equipos</div>
+                <div className="kpi-value">{summary.total_devices}</div>
+                <div className="kpi-sub">Registrados por agente</div>
+              </div>
+              <div className="kpi kpi-slep">
+                <div className="kpi-label">Traspaso SLEP</div>
+                <div className="kpi-value" style={{ color: '#25969a' }}>
+                  {summary.by_category.SLEP || 0}
+                </div>
+                <div className="kpi-sub">Clasificados SLEP</div>
+              </div>
+              <div className="kpi kpi-desv">
+                <div className="kpi-label">Desvinculados</div>
+                <div className="kpi-value" style={{ color: '#cf3861' }}>
+                  {summary.by_category.DESVINCULADO || 0}
+                </div>
+                <div className="kpi-sub">Custodia / Auditoría</div>
+              </div>
+              <div className="kpi kpi-cont">
+                <div className="kpi-label">Continúan CMDS</div>
+                <div className="kpi-value" style={{ color: '#d98b06' }}>
+                  {summary.by_category.CONTINUA || 0}
+                </div>
+                <div className="kpi-sub">Respaldo preventivo</div>
+              </div>
+              <div className="kpi kpi-ok">
+                <div className="kpi-label">Respaldados (OK)</div>
+                <div className="kpi-value" style={{ color: '#15803d' }}>
+                  {summary.jobs_by_status.COMPLETADO || 0}
+                </div>
+                <div className="kpi-sub">{summary.total_backed_up_gb} GB verificados</div>
+              </div>
+            </div>
+
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Cómo operar el Agente Portátil (Compatible con Sophos Intercept X)</h3>
+              <ol style={{ lineHeight: 1.7, paddingLeft: 20, margin: 0 }}>
+                <li>
+                  Haz clic en <b>Descargar Agente Portátil (.zip)</b> en la esquina superior derecha. Ya viene
+                  preconfigurado con la dirección de este servidor y el token de seguridad.
+                </li>
+                <li>
+                  Copia la carpeta descomprimida a un pendrive o descárgala directamente en el equipo cliente.
+                </li>
+                <li>
+                  Ejecuta <b>Iniciar-Respaldo.bat</b> (clic derecho → <i>Ejecutar como administrador</i> si harás
+                  imagen completa o VSS).
+                </li>
+                <li>
+                  El equipo aparecerá automáticamente en la pestaña <b>Equipos</b>, donde podrás clasificarlo
+                  (<b>SLEP / Desvinculado / Continúa</b>) y lanzar su respaldo con generación automática de{' '}
+                  <b>Acta PDF + SHA-256</b>.
+                </li>
+              </ol>
+            </div>
+          </>
+        )}
+
+        {tab === 'devices' && (
+          <div className="card">
+            <div className="toolbar">
+              <input
+                className="input"
+                style={{ minWidth: 260 }}
+                placeholder="Buscar por hostname, usuario AD, depto, IP o VLAN..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <select value={filterCat} onChange={(e) => setFilterCat(e.target.value)}>
+                <option value="">Todas las categorías</option>
+                <option value="PENDIENTE">Pendiente</option>
+                <option value="SLEP">SLEP</option>
+                <option value="DESVINCULADO">Desvinculado</option>
+                <option value="CONTINUA">Continúa</option>
+              </select>
+              <button className="btn" onClick={loadAll}>
+                Actualizar
+              </button>
+            </div>
+
+            {selectedIds.length > 0 && (
+              <div className="bulk-bar">
+                <b>{selectedIds.length} seleccionados:</b>
+                <select value={bulkCat} onChange={(e) => setBulkCat(e.target.value)}>
+                  <option value="SLEP">SLEP</option>
+                  <option value="DESVINCULADO">DESVINCULADO</option>
+                  <option value="CONTINUA">CONTINUA</option>
+                  <option value="PENDIENTE">PENDIENTE</option>
+                </select>
+                <select value={bulkProfile} onChange={(e) => setBulkProfile(e.target.value)}>
+                  <option value="SOLO_ARCHIVOS">SOLO_ARCHIVOS</option>
+                  <option value="IMAGEN_COMPLETA">IMAGEN_COMPLETA</option>
+                  <option value="HIBRIDO">HIBRIDO</option>
+                </select>
+                <button className="btn btn-primary btn-sm" onClick={handleBulkClassify}>
+                  Aplicar Clasificación
+                </button>
+                <button className="btn btn-accent btn-sm" onClick={() => handleStartBackups(selectedIds)}>
+                  Iniciar Respaldo a Seleccionados
+                </button>
+              </div>
+            )}
+
+            <table>
+              <thead>
+                <tr>
+                  <th>
+                    <input
+                      type="checkbox"
+                      checked={devices.length > 0 && selectedIds.length === devices.length}
+                      onChange={toggleSelectAll}
+                    />
+                  </th>
+                  <th>Equipo</th>
+                  <th>IP / VLAN</th>
+                  <th>Usuario AD / Depto</th>
+                  <th>Estimado</th>
+                  <th>Categoría</th>
+                  <th>Perfil</th>
+                  <th>Último Respaldo</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                {devices.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} style={{ textAlign: 'center', color: '#64748b', padding: 28 }}>
+                      Aún no hay equipos registrados. Ejecuta el agente portátil en un equipo cliente.
+                    </td>
+                  </tr>
+                ) : (
+                  devices.map((d) => (
+                    <tr key={d.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(d.id)}
+                          onChange={() => toggleSelect(d.id)}
+                        />
+                      </td>
+                      <td>
+                        <span className={`dot ${d.is_online ? 'dot-on' : 'dot-off'}`} />
+                        <b>{d.hostname}</b>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>{d.os_version}</div>
+                      </td>
+                      <td className="mono">
+                        {d.ip_address || '—'}
+                        <div style={{ color: '#64748b' }}>{d.subnet_vlan || 'Sin VLAN'}</div>
+                      </td>
+                      <td>
+                        <div>{d.ad_user || '—'}</div>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>{d.department}</div>
+                      </td>
+                      <td>
+                        <div>Archivos: {d.estimated_files_gb} GB</div>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>Disco: {d.disk_used_gb} GB</div>
+                      </td>
+                      <td>
+                        <select
+                          value={d.category}
+                          onChange={(e) => handleUpdateDevice(d.id, { category: e.target.value })}
+                        >
+                          <option value="PENDIENTE">PENDIENTE</option>
+                          <option value="SLEP">SLEP</option>
+                          <option value="DESVINCULADO">DESVINCULADO</option>
+                          <option value="CONTINUA">CONTINUA</option>
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          value={d.backup_profile}
+                          onChange={(e) => handleUpdateDevice(d.id, { backup_profile: e.target.value })}
+                        >
+                          <option value="SOLO_ARCHIVOS">SOLO_ARCHIVOS</option>
+                          <option value="IMAGEN_COMPLETA">IMAGEN_COMPLETA</option>
+                          <option value="HIBRIDO">HIBRIDO</option>
+                        </select>
+                      </td>
+                      <td>
+                        {d.latest_job ? (
+                          <span className={`badge badge-${d.latest_job.status}`}>{d.latest_job.status}</span>
+                        ) : (
+                          <span style={{ color: '#94a3b8' }}>Sin respaldos</span>
+                        )}
+                      </td>
+                      <td>
+                        <button className="btn btn-primary btn-sm" onClick={() => handleStartBackups([d.id])}>
+                          Respaldar
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === 'jobs' && (
+          <div className="card">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Equipo / Usuario</th>
+                  <th>Categoría</th>
+                  <th>Perfil</th>
+                  <th>Estado</th>
+                  <th>Progreso</th>
+                  <th>Volumen</th>
+                  <th>SHA-256 / Acta</th>
+                  <th>Control</th>
+                </tr>
+              </thead>
+              <tbody>
+                {jobs.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} style={{ textAlign: 'center', color: '#64748b', padding: 28 }}>
+                      No hay trabajos de respaldo en cola o finalizados.
+                    </td>
+                  </tr>
+                ) : (
+                  jobs.map((j) => (
+                    <tr key={j.id}>
+                      <td>#{j.id}</td>
+                      <td>
+                        <b>{j.hostname}</b>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>
+                          {j.ad_user} • {j.department}
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`badge badge-${j.category_snapshot}`}>{j.category_snapshot}</span>
+                      </td>
+                      <td>{j.profile}</td>
+                      <td>
+                        <span className={`badge badge-${j.status}`}>{j.status}</span>
+                        {j.error_message && (
+                          <div style={{ fontSize: 11, color: '#b91c1c', maxWidth: 200 }}>{j.error_message}</div>
+                        )}
+                      </td>
+                      <td>
+                        <div className="progress-track">
+                          <div className="progress-fill" style={{ width: `${j.progress_percent}%` }} />
+                        </div>
+                        <span>{j.progress_percent}%</span>
+                      </td>
+                      <td>
+                        {formatBytes(j.uploaded_bytes)}
+                        <div style={{ fontSize: 11, color: '#64748b' }}>{j.files_count} archivos</div>
+                      </td>
+                      <td className="mono">
+                        {j.manifest_sha256 ? `${j.manifest_sha256.slice(0, 14)}...` : '—'}
+                        {j.has_acta && (
+                          <div style={{ marginTop: 4 }}>
+                            <button
+                              className="btn btn-accent btn-sm"
+                              onClick={() => downloadWithAuth(`/api/jobs/${j.id}/acta`, `${j.acta_code}.pdf`)}
+                            >
+                              Acta PDF
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          {(j.status === 'EN_COLA' || j.status === 'EN_PROGRESO') && (
+                            <button className="btn btn-sm" onClick={() => handleJobAction(j.id, 'pause')}>
+                              Pausar
+                            </button>
+                          )}
+                          {(j.status === 'PAUSADO' || j.status === 'ERROR') && (
+                            <button className="btn btn-sm" onClick={() => handleJobAction(j.id, 'resume')}>
+                              Reanudar
+                            </button>
+                          )}
+                          {j.status !== 'COMPLETADO' && j.status !== 'CANCELADO' && (
+                            <button className="btn btn-danger btn-sm" onClick={() => handleJobAction(j.id, 'cancel')}>
+                              Cancelar
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === 'audit' && (
+          <div className="card">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fecha (UTC)</th>
+                  <th>Actor</th>
+                  <th>Acción</th>
+                  <th>Objetivo</th>
+                  <th>Detalle</th>
+                </tr>
+              </thead>
+              <tbody>
+                {audit.map((a) => (
+                  <tr key={a.id}>
+                    <td className="mono">{a.created_at?.replace('T', ' ').slice(0, 19)}</td>
+                    <td>{a.actor}</td>
+                    <td>
+                      <b>{a.action}</b>
+                    </td>
+                    <td>{a.target}</td>
+                    <td style={{ color: '#475569' }}>{a.details}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === 'settings' && user.role === 'admin' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
+            <form className="card" onSubmit={handleSaveSettings}>
+              <h3 style={{ marginTop: 0 }}>Parámetros del Servidor</h3>
+              <div className="form-group">
+                <label>URL Pública del Servidor (para el Agente Portátil)</label>
+                <input
+                  className="input"
+                  value={cfgForm.public_url}
+                  onChange={(e) => setCfgForm({ ...cfgForm, public_url: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label>Freno de Seguridad de Disco (GB mínimos libres)</label>
+                <input
+                  className="input"
+                  type="number"
+                  value={cfgForm.min_free_disk_gb}
+                  onChange={(e) => setCfgForm({ ...cfgForm, min_free_disk_gb: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label>Máximo de Equipos Subiendo Simultáneamente</label>
+                <input
+                  className="input"
+                  type="number"
+                  value={cfgForm.max_concurrent_jobs}
+                  onChange={(e) => setCfgForm({ ...cfgForm, max_concurrent_jobs: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label>Límite de Ancho de Banda por Agente (MB/s)</label>
+                <input
+                  className="input"
+                  type="number"
+                  value={cfgForm.default_bandwidth_mbps}
+                  onChange={(e) => setCfgForm({ ...cfgForm, default_bandwidth_mbps: e.target.value })}
+                />
+              </div>
+              <button className="btn btn-primary" type="submit">
+                Guardar Parámetros
+              </button>
+            </form>
+
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Usuarios Locales del Panel</h3>
+              <form onSubmit={handleCreateUser} style={{ marginBottom: 16 }}>
+                <div className="form-group">
+                  <label>Usuario</label>
+                  <input
+                    className="input"
+                    value={newUser.username}
+                    onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Nombre Completo</label>
+                  <input
+                    className="input"
+                    value={newUser.full_name}
+                    onChange={(e) => setNewUser({ ...newUser, full_name: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Contraseña</label>
+                  <input
+                    className="input"
+                    type="password"
+                    value={newUser.password}
+                    onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Rol</label>
+                  <select
+                    value={newUser.role}
+                    onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
+                  >
+                    <option value="operador">Operador TI</option>
+                    <option value="admin">Administrador</option>
+                  </select>
+                </div>
+                <button className="btn btn-accent" type="submit">
+                  Crear Usuario
+                </button>
+              </form>
+
+              <table>
+                <thead>
+                  <tr>
+                    <th>Usuario</th>
+                    <th>Nombre</th>
+                    <th>Rol</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map((u) => (
+                    <tr key={u.id}>
+                      <td>
+                        <b>{u.username}</b>
+                      </td>
+                      <td>{u.full_name}</td>
+                      <td>{u.role}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </main>
+      </div>
+    </div>
+  )
+}
