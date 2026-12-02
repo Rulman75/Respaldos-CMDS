@@ -443,6 +443,18 @@ th {
   color: var(--cmds-amber-dark);
 }
 
+.cat-swatch {
+  display: inline-block;
+  width: 34px;
+  height: 16px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+.cat-swatch-SLEP { background-color: var(--cmds-teal); }
+.cat-swatch-DESVINCULADO { background-color: var(--cmds-pink); }
+.cat-swatch-CONTINUA { background-color: var(--cmds-blue); }
+.cat-swatch-PENDIENTE { background-color: var(--cmds-amber); }
+
 .badge-COMPLETADO {
   background: #dcfce7;
   color: #15803d;
