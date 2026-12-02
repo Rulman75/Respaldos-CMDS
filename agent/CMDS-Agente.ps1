@@ -456,13 +456,14 @@ function Execute-BackupJob {
 }
 
 # --- Inicio Principal ---
-Write-Host "[INFO] Conectando a servidor CMDS: $ServerUrl" -ForegroundColor Cyan
+Write-AgentLog "Conectando a servidor CMDS: $ServerUrl"
 $net = Get-NetworkInfo
 $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
 $diskTotalGb = if ($disk) { [math]::Round($disk.Size / 1GB, 2) } else { 0 }
 $diskUsedGb = if ($disk) { [math]::Round(($disk.Size - $disk.FreeSpace) / 1GB, 2) } else { 0 }
 $osCaption = (Get-CimInstance Win32_OperatingSystem).Caption
-$estFilesGb = Get-EstimatedFilesGB
+# Registro inmediato (sin bloquear 2+ min escaneando 300.000+ archivos antes de aparecer en el Panel Web)
+$estFilesGb = [math]::Round($diskUsedGb * 0.4, 2)
 
 $regResp = Invoke-ApiJson -Method "POST" -Path "/api/agent/register" -Body @{
     hostname           = $env:COMPUTERNAME
@@ -473,11 +474,11 @@ $regResp = Invoke-ApiJson -Method "POST" -Path "/api/agent/register" -Body @{
     disk_total_gb      = $diskTotalGb
     disk_used_gb       = $diskUsedGb
     estimated_files_gb = $estFilesGb
-    agent_version      = "1.0.0-ps1"
+    agent_version      = "1.1.0-ps1"
 }
 
-Write-Host "[OK] Equipo registrado: $($regResp.hostname) (ID #$($regResp.device_id)) | Estimado archivos: $estFilesGb GB | VLAN: $($net.subnet)" -ForegroundColor Green
-Write-Host "[INFO] Esperando orden desde el Panel Web de TI... (Ctrl+C para salir)" -ForegroundColor Gray
+Write-AgentLog "Equipo registrado: $($regResp.hostname) (ID #$($regResp.device_id)) | Disco usado: $diskUsedGb GB | VLAN: $($net.subnet)" "OK"
+Write-AgentLog "Esperando orden desde el Panel Web de TI..."
 
 while ($true) {
     try {
