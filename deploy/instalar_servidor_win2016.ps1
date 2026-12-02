@@ -49,8 +49,9 @@ if (-not (Test-Path $cfgPath)) {
         default_bandwidth_mbps = 10
         chunk_size_mb          = 8
     }
-    ($cfgObj | ConvertTo-Json -Depth 4) | Set-Content -Path $cfgPath -Encoding UTF8
-    Write-Host "[OK] Archivo server_config.json creado." -ForegroundColor Green
+    $jsonText = $cfgObj | ConvertTo-Json -Depth 4
+    [System.IO.File]::WriteAllText($cfgPath, $jsonText, (New-Object System.Text.UTF8Encoding $false))
+    Write-Host "[OK] Archivo server_config.json creado (UTF-8 sin BOM)." -ForegroundColor Green
 }
 
 # 3. Regla de Firewall local de Windows Server
@@ -71,5 +72,12 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName $taskName
 
-Write-Host "`n[LISTO] Servidor iniciado en: http://${ServerIP}:${Port}" -ForegroundColor Green
-Write-Host "Usuario inicial: admin | Contraseña inicial: CMDS2026! (cámbiela o cree usuarios en Configuración)" -ForegroundColor Yellow
+Start-Sleep -Seconds 3
+$listening = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+if ($listening) {
+    Write-Host "`n[LISTO] Servidor escuchando en: http://${ServerIP}:${Port}" -ForegroundColor Green
+    Write-Host "Usuario inicial: admin | Contraseña inicial: CMDS2026! (cámbiela o cree usuarios en Configuración)" -ForegroundColor Yellow
+} else {
+    Write-Host "`n[AVISO] La tarea se registró pero el puerto $Port aún no responde." -ForegroundColor Red
+    Write-Host "Ejecute deploy\iniciar_servidor.bat manualmente para ver el detalle del error." -ForegroundColor Yellow
+}

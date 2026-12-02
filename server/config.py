@@ -32,7 +32,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
     path = config_path or Path(os.environ.get("CMDS_CONFIG_PATH", str(DEFAULT_CONFIG_PATH)))
     data: dict = {}
     if path.exists():
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
 
     # Environment variable overrides
     env_map = {
