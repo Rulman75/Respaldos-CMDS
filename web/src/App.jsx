@@ -43,6 +43,10 @@ export default function App() {
   const [filterProfile, setFilterProfile] = useState('')
   const [filterLastBackup, setFilterLastBackup] = useState('')
   const [search, setSearch] = useState('')
+  const [jobSearch, setJobSearch] = useState('')
+  const [jobFilterCat, setJobFilterCat] = useState('')
+  const [jobFilterProfile, setJobFilterProfile] = useState('')
+  const [jobFilterStatus, setJobFilterStatus] = useState('')
   const [bulkCat, setBulkCat] = useState('SLEP')
   const [bulkProfile, setBulkProfile] = useState('SOLO_ARCHIVOS')
   const [message, setMessage] = useState(null)
@@ -136,6 +140,22 @@ export default function App() {
     if (filterLastBackup) {
       const st = d.latest_job ? d.latest_job.status : 'SIN_RESPALDO'
       if (st !== filterLastBackup) return false
+    }
+    return true
+  })
+
+  const filteredJobs = jobs.filter((j) => {
+    if (jobFilterCat && j.category_snapshot !== jobFilterCat) return false
+    if (jobFilterProfile && j.profile !== jobFilterProfile) return false
+    if (jobFilterStatus && j.status !== jobFilterStatus) return false
+    if (jobSearch) {
+      const q = jobSearch.toLowerCase()
+      const hay =
+        (j.hostname || '').toLowerCase().includes(q) ||
+        (j.ad_user || '').toLowerCase().includes(q) ||
+        (j.department || '').toLowerCase().includes(q) ||
+        String(j.id).includes(q)
+      if (!hay) return false
     }
     return true
   })
@@ -867,6 +887,66 @@ export default function App() {
 
         {tab === 'jobs' && (
           <div className="card">
+            <div className="toolbar">
+              <input
+                className="input"
+                style={{ minWidth: 230, flex: '1 1 230px' }}
+                placeholder="Buscar por equipo, usuario, depto o #ID..."
+                value={jobSearch}
+                onChange={(e) => setJobSearch(e.target.value)}
+              />
+              <select
+                value={jobFilterCat}
+                onChange={(e) => setJobFilterCat(e.target.value)}
+                title="Filtrar por Categoría"
+              >
+                <option value="">Categoría: Todas</option>
+                <option value="SLEP">Turquesa (SLEP)</option>
+                <option value="DESVINCULADO">Magenta (Desvinculado)</option>
+                <option value="CONTINUA">Azul (Continúa)</option>
+                <option value="PENDIENTE">Ámbar (Pendiente)</option>
+              </select>
+              <select
+                value={jobFilterProfile}
+                onChange={(e) => setJobFilterProfile(e.target.value)}
+                title="Filtrar por Perfil"
+              >
+                <option value="">Perfil: Todos</option>
+                <option value="SOLO_ARCHIVOS">SOLO_ARCHIVOS</option>
+                <option value="IMAGEN_COMPLETA">IMAGEN_COMPLETA</option>
+                <option value="HIBRIDO">HIBRIDO</option>
+              </select>
+              <select
+                value={jobFilterStatus}
+                onChange={(e) => setJobFilterStatus(e.target.value)}
+                title="Filtrar por Estado"
+              >
+                <option value="">Estado: Todos</option>
+                <option value="EN_COLA">EN_COLA</option>
+                <option value="EN_PROGRESO">EN_PROGRESO</option>
+                <option value="PAUSADO">PAUSADO</option>
+                <option value="COMPLETADO">COMPLETADO</option>
+                <option value="ERROR">ERROR</option>
+                <option value="CANCELADO">CANCELADO</option>
+              </select>
+              {(jobSearch || jobFilterCat || jobFilterProfile || jobFilterStatus) && (
+                <button
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setJobSearch('')
+                    setJobFilterCat('')
+                    setJobFilterProfile('')
+                    setJobFilterStatus('')
+                  }}
+                >
+                  Limpiar filtros
+                </button>
+              )}
+              <span style={{ fontSize: 12, color: '#64748b', marginLeft: 'auto' }}>
+                Mostrando <b>{filteredJobs.length}</b> de <b>{jobs.length}</b>
+              </span>
+            </div>
+
             <table>
               <thead>
                 <tr>
@@ -882,14 +962,16 @@ export default function App() {
                 </tr>
               </thead>
               <tbody>
-                {jobs.length === 0 ? (
+                {filteredJobs.length === 0 ? (
                   <tr>
                     <td colSpan={9} style={{ textAlign: 'center', color: '#64748b', padding: 28 }}>
-                      No hay trabajos de respaldo en cola o finalizados.
+                      {jobs.length === 0
+                        ? 'No hay trabajos de respaldo en cola o finalizados.'
+                        : 'No hay respaldos que coincidan con los filtros seleccionados.'}
                     </td>
                   </tr>
                 ) : (
-                  jobs.map((j) => (
+                  filteredJobs.map((j) => (
                     <tr key={j.id}>
                       <td>#{j.id}</td>
                       <td>
