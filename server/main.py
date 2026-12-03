@@ -816,12 +816,24 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             .first()
         )
         if existing:
-            return {
-                "upload_id": existing.id,
-                "resumed": True,
-                "received_chunks": json.loads(existing.received_chunks_json),
-                "total_chunks": existing.total_chunks,
-            }
+            # Solo reanudar si el archivo es exactamente el mismo (mismo tamaño y mismo SHA-256).
+            # Si fue regenerado (ej. ZIP tras pausar/reanudar), limpiar chunks viejos y crear sesión nueva.
+            same_file = (
+                existing.total_size == body.total_size
+                and existing.chunk_size == body.chunk_size
+                and (not body.expected_sha256 or existing.expected_sha256 == body.expected_sha256)
+            )
+            if same_file:
+                return {
+                    "upload_id": existing.id,
+                    "resumed": True,
+                    "received_chunks": json.loads(existing.received_chunks_json),
+                    "total_chunks": existing.total_chunks,
+                }
+            old_chunks_dir = Path(job.storage_path) / ".chunks" / existing.id
+            shutil.rmtree(old_chunks_dir, ignore_errors=True)
+            db.delete(existing)
+            db.flush()
 
         total_chunks = max(1, math.ceil(body.total_size / body.chunk_size)) if body.total_size > 0 else 1
         upload_id = uuid.uuid4().hex

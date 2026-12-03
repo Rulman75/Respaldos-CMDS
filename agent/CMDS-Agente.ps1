@@ -333,8 +333,9 @@ function Backup-FolderInVolumes {
 
             try {
                 $entryName = $full.Substring($rootLen).Replace("\", "/")
-                # Abrir en solo lectura compartida para tolerar archivos abiertos
-                $fs = [System.IO.File]::Open($full, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                $openPath = if ($full.Length -ge 248 -and -not $full.StartsWith("\\?\")) { "\\?\$full" } else { $full }
+                # Abrir en solo lectura compartida para tolerar archivos abiertos y rutas > 260 caracteres
+                $fs = [System.IO.File]::Open($openPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
                 try {
                     $entry = $zip.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Fastest)
                     $es = $entry.Open()
@@ -446,10 +447,14 @@ function Execute-BackupJob {
         Write-AgentLog "[OK] Respaldo #$jobId completado! Acta generada: $($completeResp.acta_code)" "OK"
     } catch {
         $errMsg = $_.Exception.Message
-        Write-AgentLog "[ERROR] Fallo en respaldo #$jobId : $errMsg" "ERROR"
-        try {
-            $null = Invoke-ApiJson -Method "POST" -Path "/api/agent/jobs/$jobId/fail" -Body @{ error_message = $errMsg }
-        } catch { }
+        if ($errMsg -like "Transferencia detenida (409)*" -or $errMsg -like "Transferencia detenida (507)*") {
+            Write-AgentLog "Respaldo #$jobId pausado/detenido desde el servidor: $errMsg" "WARN"
+        } else {
+            Write-AgentLog "[ERROR] Fallo en respaldo #$jobId : $errMsg" "ERROR"
+            try {
+                $null = Invoke-ApiJson -Method "POST" -Path "/api/agent/jobs/$jobId/fail" -Body @{ error_message = $errMsg }
+            } catch { }
+        }
     } finally {
         Remove-Item $jobWorkDir -Recurse -Force -ErrorAction SilentlyContinue
     }
