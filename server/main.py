@@ -792,9 +792,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     assigned_job = queued
 
         db.commit()
+        script_path = BASE_DIR / "agent" / "CMDS-Agente.ps1"
+        latest_sha = hashlib.sha256(script_path.read_bytes()).hexdigest() if script_path.exists() else None
         return {
             "status": "ok",
             "safety_brake_active": disk["safety_brake_active"],
+            "latest_agent_sha256": latest_sha,
             "job": (
                 {
                     "id": assigned_job.id,
@@ -807,6 +810,19 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 else None
             ),
         }
+
+    @app.get("/api/agent/script")
+    def agent_download_script(_: bool = Depends(require_agent)):
+        script_path = BASE_DIR / "agent" / "CMDS-Agente.ps1"
+        if not script_path.exists():
+            raise HTTPException(status_code=404, detail="Script de agente no encontrado")
+        raw = script_path.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        return StreamingResponse(
+            io.BytesIO(raw),
+            media_type="text/plain; charset=utf-8",
+            headers={"X-Script-SHA256": sha},
+        )
 
     @app.post("/api/agent/uploads/init")
     def upload_init(body: UploadInitRequest, _: bool = Depends(require_agent), db: Session = Depends(get_db)):

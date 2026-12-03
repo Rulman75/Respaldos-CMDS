@@ -490,6 +490,34 @@ $regResp = Invoke-ApiJson -Method "POST" -Path "/api/agent/register" -Body @{
 Write-AgentLog "Equipo registrado: $($regResp.hostname) (ID #$($regResp.device_id)) | Disco usado: $diskUsedGb GB | VLAN: $($net.subnet)" "OK"
 Write-AgentLog "Esperando orden desde el Panel Web de TI..."
 
+$MyScriptPath = $MyInvocation.MyCommand.Path
+$MyScriptSha = if ($MyScriptPath -and (Test-Path $MyScriptPath)) { Get-FileSha256 -FilePath $MyScriptPath } else { "" }
+
+function Try-SelfUpdate {
+    param([string]$ExpectedSha)
+    if (-not $ExpectedSha -or -not $MyScriptPath -or $ExpectedSha.ToLowerInvariant() -eq $MyScriptSha) { return }
+    try {
+        Write-AgentLog "Nueva versión del agente detectada en el servidor ($($ExpectedSha.Substring(0,10))). Actualizando..." "INFO"
+        $tmpScript = "$MyScriptPath.new"
+        $headers = @{ "X-Agent-Token" = $AgentToken }
+        Invoke-WebRequest -Uri "$ServerUrl/api/agent/script" -Headers $headers -OutFile $tmpScript -UseBasicParsing
+        $newSha = Get-FileSha256 -FilePath $tmpScript
+        if ($newSha -ne $ExpectedSha.ToLowerInvariant()) {
+            Remove-Item $tmpScript -Force -ErrorAction SilentlyContinue
+            Write-AgentLog "Hash SHA-256 de actualización no coincide. Se omite actualización." "WARN"
+            return
+        }
+        Move-Item -Path $tmpScript -Destination $MyScriptPath -Force
+        Write-AgentLog "Agente actualizado correctamente. Reiniciando en segundo plano..." "OK"
+        try { $script:AgentMutex.ReleaseMutex() } catch { }
+        try { $script:AgentMutex.Dispose() } catch { }
+        Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$MyScriptPath`" -ConfigPath `"$ConfigPath`"" -WindowStyle Hidden
+        exit 0
+    } catch {
+        Write-AgentLog "No se pudo auto-actualizar el agente: $($_.Exception.Message)" "WARN"
+    }
+}
+
 while ($true) {
     try {
         $hb = Invoke-ApiJson -Method "POST" -Path "/api/agent/heartbeat" -Body @{
@@ -497,14 +525,17 @@ while ($true) {
             ip_address         = $net.ip
             estimated_files_gb = $estFilesGb
         }
+        if ($hb.latest_agent_sha256 -and ($null -eq $hb.job)) {
+            Try-SelfUpdate -ExpectedSha $hb.latest_agent_sha256
+        }
         if ($hb.safety_brake_active) {
-            Write-Host "[AVISO] Freno de seguridad de disco activo en el servidor. Esperando..." -ForegroundColor Yellow
+            Write-AgentLog "Freno de seguridad de disco activo en el servidor. Esperando..." "WARN"
         } elseif ($null -ne $hb.job) {
             Execute-BackupJob -Job $hb.job
             if ($Once) { break }
         }
     } catch {
-        Write-Host "[AVISO] Sin conexión momentánea al servidor: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-AgentLog "Sin conexión momentánea al servidor: $($_.Exception.Message)" "WARN"
     }
     Start-Sleep -Seconds $PollSeconds
 }
