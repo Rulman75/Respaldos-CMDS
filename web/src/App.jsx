@@ -1,4 +1,21 @@
 import React, { useEffect, useState, useCallback } from 'react'
+import {
+  LayoutDashboard,
+  Monitor,
+  HardDrive,
+  ClipboardList,
+  Shield,
+  Download,
+  LogOut,
+  Database,
+  ShieldCheck,
+  User,
+  Lock,
+  Eye,
+  EyeOff,
+  AlertCircle,
+  RefreshCw,
+} from 'lucide-react'
 import { apiRequest, downloadWithAuth, getToken, setToken } from './api.js'
 
 function formatBytes(bytes) {
@@ -32,6 +49,7 @@ export default function App() {
   // Login form
   const [loginUser, setLoginUser] = useState('admin')
   const [loginPass, setLoginPass] = useState('')
+  const [showPass, setShowPass] = useState(false)
 
   // New user form
   const [newUser, setNewUser] = useState({ username: '', full_name: '', password: '', role: 'operador' })
@@ -245,49 +263,91 @@ export default function App() {
   if (!user) {
     return (
       <div className="login-shell">
-        <div className="brand-ribbon">
-          <div className="seg-blue" />
-          <div className="seg-teal" />
-          <div className="seg-amber" />
-          <div className="seg-pink" />
-        </div>
-        <div className="login-center">
-          <form className="login-card" onSubmit={handleLogin}>
-            <div className="brand-ribbon">
-              <div className="seg-blue" />
-              <div className="seg-teal" />
-              <div className="seg-amber" />
-              <div className="seg-pink" />
+        <div className="login-split">
+          <div className="login-brand-pane">
+            <div className="login-deco-1" />
+            <div className="login-deco-2" />
+            <div style={{ position: 'relative', zIndex: 2, marginTop: 8 }}>
+              <img src="/logo.png" alt="Logo CMDS" className="login-logo-box" />
+              <h1 style={{ margin: '0 0 4px', fontSize: 28, fontWeight: 800, color: '#fff' }}>CMDS</h1>
+              <div style={{ fontSize: 14, color: '#dbeafe', fontWeight: 500 }}>
+                Corporación Municipal de Desarrollo Social
+              </div>
             </div>
-            <div className="login-card-body">
-              <img src="/logo-cmds-color.png" alt="CMDS Antofagasta" className="login-logo" />
-              <h1>CMDS Backup Manager</h1>
-              <p>Casa Central — Respaldo Multi-VLAN (SLEP / Desvinculaciones / Continuidad)</p>
-              {error && <div className="alert alert-danger">{error}</div>}
-              <div className="form-group">
-                <label>Usuario Local</label>
+
+            <div style={{ position: 'relative', zIndex: 2, margin: '24px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+              <div className="login-pill">
+                <ShieldCheck size={15} />
+                Casa Central • Multi-VLAN
+              </div>
+              <p style={{ margin: 0, fontSize: 19, fontWeight: 800, lineHeight: 1.3, color: '#fff' }}>
+                Sistema de Respaldo Centralizado CMDS
+              </p>
+              <span className="login-version">Versión v1.1</span>
+            </div>
+
+            <div style={{ position: 'relative', zIndex: 2, fontSize: 11, color: '#bfdbfe' }}>
+              &copy; {new Date().getFullYear()} CMDS Antofagasta — Unidad de Tecnologías de la Información (TI).
+            </div>
+          </div>
+
+          <form className="login-form-pane" onSubmit={handleLogin}>
+            {error && (
+              <div className="alert alert-danger" style={{ marginBottom: 18 }}>
+                <AlertCircle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <div className="form-group">
+              <label htmlFor="username">Usuario Local</label>
+              <div className="input-icon-wrap">
+                <span className="input-icon-left">
+                  <User size={16} />
+                </span>
                 <input
-                  className="input"
+                  id="username"
+                  className="input-with-icon"
                   value={loginUser}
                   onChange={(e) => setLoginUser(e.target.value)}
+                  placeholder="Nombre de usuario"
                   required
                 />
               </div>
-              <div className="form-group">
-                <label>Contraseña</label>
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="password">Contraseña Segura</label>
+              <div className="input-icon-wrap">
+                <span className="input-icon-left">
+                  <Lock size={16} />
+                </span>
                 <input
-                  className="input"
-                  type="password"
+                  id="password"
+                  className="input-with-icon"
+                  type={showPass ? 'text' : 'password'}
                   value={loginPass}
                   onChange={(e) => setLoginPass(e.target.value)}
-                  placeholder="Ingresa tu contraseña"
+                  placeholder="••••••••••••"
                   required
                 />
+                <button
+                  type="button"
+                  className="input-icon-right"
+                  onClick={() => setShowPass(!showPass)}
+                >
+                  {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
               </div>
-              <button className="btn btn-primary" style={{ width: '100%' }} type="submit">
-                Iniciar Sesión
-              </button>
             </div>
+
+            <button
+              className="btn btn-primary"
+              style={{ width: '100%', justifyContent: 'center', padding: '11px 16px', marginTop: 6 }}
+              type="submit"
+            >
+              Iniciar Sesión
+            </button>
           </form>
         </div>
       </div>
@@ -297,57 +357,97 @@ export default function App() {
   const disk = summary?.disk
 
   return (
-    <div className="app-frame">
-      <div className="brand-ribbon">
-        <div className="seg-blue" />
-        <div className="seg-teal" />
-        <div className="seg-amber" />
-        <div className="seg-pink" />
-      </div>
-      <div className="app-layout">
-        <aside className="sidebar">
-          <div className="brand">
-            <img src="/logo-cmds-negativo.png" alt="CMDS Antofagasta" className="brand-logo" />
-            <div className="brand-sub">Respaldos Casa Central</div>
+    <div className="app-layout">
+      <aside className="sidebar">
+        <div className="sidebar-top">
+          <div className="brand-header">
+            <img src="/logo.png" alt="Logo CMDS" className="brand-logo-card" />
+            <h1 className="brand-title">RESPALDOS CMDS</h1>
+            <p className="brand-sub">Casa Central • Multi-VLAN</p>
+            <div className="brand-pills">
+              <span className="pill-version">v1.1</span>
+              <span className="pill-db">
+                <Database size={10} />
+                SQLite Local
+              </span>
+            </div>
+
+            <div className="operator-card">
+              <div className="operator-head">
+                <span className="operator-label">Operador Activo</span>
+                <span className={`role-pill ${user.role === 'admin' ? 'role-pill-admin' : 'role-pill-op'}`}>
+                  {user.role === 'admin' ? 'Administrador' : 'Operador TI'}
+                </span>
+              </div>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {user.full_name}
+              </div>
+              <div style={{ fontSize: 11, color: '#bfdbfe', fontFamily: 'Consolas, monospace' }}>
+                {user.username}
+              </div>
+            </div>
           </div>
 
-        <nav className="nav">
-          <button className={tab === 'dashboard' ? 'active' : ''} onClick={() => setTab('dashboard')}>
-            Resumen General
-          </button>
-          <button className={tab === 'devices' ? 'active' : ''} onClick={() => setTab('devices')}>
-            Equipos ({summary?.total_devices ?? 0})
-          </button>
-          <button className={tab === 'jobs' ? 'active' : ''} onClick={() => setTab('jobs')}>
-            Cola y Actas PDF ({jobs.length})
-          </button>
-          <button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>
-            Auditoría
-          </button>
-          {user.role === 'admin' && (
-            <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
-              Configuración y Usuarios
+          <div className="nav-section-title">Gestión de Respaldos</div>
+          <nav className="nav">
+            <button className={tab === 'dashboard' ? 'active' : ''} onClick={() => setTab('dashboard')}>
+              <LayoutDashboard size={16} />
+              <span>Resumen General</span>
             </button>
-          )}
-        </nav>
+            <button className={tab === 'devices' ? 'active' : ''} onClick={() => setTab('devices')}>
+              <Monitor size={16} />
+              <span>Equipos ({summary?.total_devices ?? 0})</span>
+            </button>
+            <button className={tab === 'jobs' ? 'active' : ''} onClick={() => setTab('jobs')}>
+              <HardDrive size={16} />
+              <span>Cola y Actas PDF ({jobs.length})</span>
+            </button>
 
-        {disk && (
-          <div className="sidebar-disk">
-            <div style={{ fontWeight: 700, color: '#fff' }}>Almacenamiento Servidor</div>
-            <div className="disk-bar">
-              <div
-                className={`disk-bar-fill ${disk.safety_brake_active ? 'danger' : ''}`}
-                style={{ width: `${Math.min(100, disk.used_percent)}%` }}
-              />
+            <div className="nav-section-title">Configuración y Seguridad</div>
+            <button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>
+              <ClipboardList size={16} />
+              <span>Auditoría del Sistema</span>
+            </button>
+            {user.role === 'admin' && (
+              <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
+                <Shield size={16} />
+                <span>Configuración y Usuarios</span>
+              </button>
+            )}
+          </nav>
+
+          {disk && (
+            <div className="sidebar-disk">
+              <div style={{ fontWeight: 700, color: '#fff' }}>Almacenamiento Servidor</div>
+              <div className="disk-bar">
+                <div
+                  className={`disk-bar-fill ${disk.safety_brake_active ? 'danger' : ''}`}
+                  style={{ width: `${Math.min(100, disk.used_percent)}%` }}
+                />
+              </div>
+              <div>
+                Libre: <b>{disk.free_gb} GB</b> / {disk.total_gb} GB
+              </div>
+              <div style={{ color: '#bfdbfe', marginTop: 3 }}>
+                Freno seguridad: {disk.min_free_disk_gb} GB
+              </div>
             </div>
-            <div>
-              Libre: <b>{disk.free_gb} GB</b> / {disk.total_gb} GB
-            </div>
-            <div style={{ color: '#94a3b8', marginTop: 4 }}>
-              Freno seguridad: {disk.min_free_disk_gb} GB
-            </div>
-          </div>
-        )}
+          )}
+        </div>
+
+        <div className="sidebar-footer">
+          <button
+            className="sidebar-btn sidebar-btn-teal"
+            onClick={() => downloadWithAuth('/api/download/agent-bundle', 'CMDS-Agente-Portatil.zip')}
+          >
+            <Download size={14} />
+            Descargar Agente (.zip)
+          </button>
+          <button className="sidebar-btn sidebar-btn-logout" onClick={handleLogout}>
+            <LogOut size={14} />
+            Cerrar Sesión
+          </button>
+        </div>
       </aside>
 
       <main className="main-content">
@@ -360,19 +460,21 @@ export default function App() {
               {tab === 'audit' && 'Registro de Auditoría'}
               {tab === 'settings' && 'Configuración del Servidor y Usuarios'}
             </h1>
+            <div className="topbar-sub">
+              Corporación Municipal de Desarrollo Social de Antofagasta — Unidad de TI
+            </div>
           </div>
           <div className="topbar-actions">
+            <button className="btn btn-sm" onClick={loadAll}>
+              <RefreshCw size={14} />
+              Actualizar
+            </button>
             <button
-              className="btn btn-accent"
+              className="btn btn-accent btn-sm"
               onClick={() => downloadWithAuth('/api/download/agent-bundle', 'CMDS-Agente-Portatil.zip')}
             >
+              <Download size={14} />
               Descargar Agente Portátil (.zip)
-            </button>
-            <span style={{ color: '#64748b', fontSize: 13 }}>
-              {user.full_name} ({user.role})
-            </span>
-            <button className="btn btn-sm" onClick={handleLogout}>
-              Salir
             </button>
           </div>
         </div>
@@ -984,7 +1086,6 @@ export default function App() {
           </div>
         )}
       </main>
-      </div>
     </div>
   )
 }
