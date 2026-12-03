@@ -509,6 +509,32 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ]
         return [serialize_device(d) for d in devices]
 
+    def sync_device_category_to_jobs(db: Session, device: Device, new_category: str):
+        for job in device.jobs:
+            if job.status in ("EN_COLA", "EN_PROGRESO", "PAUSADO", "COMPLETADO"):
+                job.category_snapshot = new_category
+                if job.status == "COMPLETADO" and job.acta_pdf_path and job.acta_code:
+                    generate_acta_pdf(
+                        Path(job.acta_pdf_path),
+                        acta_code=job.acta_code,
+                        hostname=device.hostname,
+                        ip_address=device.ip_address or "—",
+                        subnet_vlan=device.subnet_vlan or "—",
+                        ad_user=device.ad_user or "—",
+                        department=device.department or "Sin Asignar",
+                        os_version=device.os_version or "Windows",
+                        category=new_category,
+                        profile=job.profile,
+                        files_count=job.files_count or 0,
+                        total_bytes=job.total_bytes or 0,
+                        storage_path=job.storage_path or "",
+                        manifest_sha256=job.manifest_sha256 or "",
+                        started_at=job.started_at,
+                        finished_at=job.finished_at,
+                        operator_name=job.created_by or "Equipo TI CMDS",
+                        notes=device.notes or "",
+                    )
+
     @app.patch("/api/devices/{device_id}")
     def update_device(
         device_id: int,
@@ -523,6 +549,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if body.category not in VALID_CATEGORIES:
                 raise HTTPException(status_code=400, detail="Categoría inválida")
             device.category = body.category
+            sync_device_category_to_jobs(db, device, body.category)
         if body.backup_profile is not None:
             if body.backup_profile not in VALID_PROFILES:
                 raise HTTPException(status_code=400, detail="Perfil de respaldo inválido")
@@ -550,6 +577,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         for d in devices:
             if body.category:
                 d.category = body.category
+                sync_device_category_to_jobs(db, d, body.category)
             if body.backup_profile:
                 d.backup_profile = body.backup_profile
             if body.department:
