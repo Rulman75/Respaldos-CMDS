@@ -44,6 +44,7 @@ export default function App() {
   const [filterCat, setFilterCat] = useState('')
   const [filterProfile, setFilterProfile] = useState('')
   const [filterLastBackup, setFilterLastBackup] = useState('')
+  const [filterOnline, setFilterOnline] = useState('')
   const [search, setSearch] = useState('')
   const [jobSearch, setJobSearch] = useState('')
   const [jobFilterCat, setJobFilterCat] = useState('')
@@ -155,6 +156,8 @@ export default function App() {
   const filteredDevices = devices
     .filter((d) => {
       if (filterProfile && d.backup_profile !== filterProfile) return false
+      if (filterOnline === 'ONLINE' && !d.is_online) return false
+      if (filterOnline === 'OFFLINE' && d.is_online) return false
       if (filterLastBackup) {
         const st = d.latest_job ? d.latest_job.status : 'SIN_RESPALDO'
         if (st !== filterLastBackup) return false
@@ -859,7 +862,16 @@ export default function App() {
                 <option value="ERROR">ERROR</option>
                 <option value="CANCELADO">CANCELADO</option>
               </select>
-              {(search || filterCat || filterProfile || filterLastBackup) && (
+              <select
+                value={filterOnline}
+                onChange={(e) => setFilterOnline(e.target.value)}
+                title="Filtrar por estado del Agente"
+              >
+                <option value="">Agente: Todos</option>
+                <option value="ONLINE">En línea (Verde)</option>
+                <option value="OFFLINE">Desconectado (Gris)</option>
+              </select>
+              {(search || filterCat || filterProfile || filterLastBackup || filterOnline) && (
                 <button
                   className="btn btn-sm"
                   onClick={() => {
@@ -867,6 +879,7 @@ export default function App() {
                     setFilterCat('')
                     setFilterProfile('')
                     setFilterLastBackup('')
+                    setFilterOnline('')
                   }}
                 >
                   Limpiar filtros
