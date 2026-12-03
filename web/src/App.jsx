@@ -15,7 +15,9 @@ import {
   EyeOff,
   AlertCircle,
   RefreshCw,
+  FileSpreadsheet,
 } from 'lucide-react'
+import * as XLSX from 'xlsx'
 import { apiRequest, downloadWithAuth, getToken, setToken } from './api.js'
 
 function formatBytes(bytes) {
@@ -47,6 +49,8 @@ export default function App() {
   const [jobFilterCat, setJobFilterCat] = useState('')
   const [jobFilterProfile, setJobFilterProfile] = useState('')
   const [jobFilterStatus, setJobFilterStatus] = useState('')
+  const [devSort, setDevSort] = useState({ key: 'estimated_files_gb', dir: 'desc' })
+  const [jobSort, setJobSort] = useState({ key: 'id', dir: 'desc' })
   const [bulkCat, setBulkCat] = useState('SLEP')
   const [bulkProfile, setBulkProfile] = useState('SOLO_ARCHIVOS')
   const [message, setMessage] = useState(null)
@@ -135,30 +139,138 @@ export default function App() {
     setSummary(null)
   }
 
-  const filteredDevices = devices.filter((d) => {
-    if (filterProfile && d.backup_profile !== filterProfile) return false
-    if (filterLastBackup) {
-      const st = d.latest_job ? d.latest_job.status : 'SIN_RESPALDO'
-      if (st !== filterLastBackup) return false
+  function toggleSort(setter, current, key) {
+    if (current.key === key) {
+      setter({ key, dir: current.dir === 'asc' ? 'desc' : 'asc' })
+    } else {
+      setter({ key, dir: 'desc' })
     }
-    return true
-  })
+  }
 
-  const filteredJobs = jobs.filter((j) => {
-    if (jobFilterCat && j.category_snapshot !== jobFilterCat) return false
-    if (jobFilterProfile && j.profile !== jobFilterProfile) return false
-    if (jobFilterStatus && j.status !== jobFilterStatus) return false
-    if (jobSearch) {
-      const q = jobSearch.toLowerCase()
-      const hay =
-        (j.hostname || '').toLowerCase().includes(q) ||
-        (j.ad_user || '').toLowerCase().includes(q) ||
-        (j.department || '').toLowerCase().includes(q) ||
-        String(j.id).includes(q)
-      if (!hay) return false
-    }
-    return true
-  })
+  function sortIndicator(current, key) {
+    if (current.key !== key) return ' ↕'
+    return current.dir === 'asc' ? ' ▲' : ' ▼'
+  }
+
+  const filteredDevices = devices
+    .filter((d) => {
+      if (filterProfile && d.backup_profile !== filterProfile) return false
+      if (filterLastBackup) {
+        const st = d.latest_job ? d.latest_job.status : 'SIN_RESPALDO'
+        if (st !== filterLastBackup) return false
+      }
+      return true
+    })
+    .sort((a, b) => {
+      const m = devSort.dir === 'asc' ? 1 : -1
+      const getVal = (d) => {
+        switch (devSort.key) {
+          case 'hostname': return (d.hostname || '').toLowerCase()
+          case 'ip_address': return (d.ip_address || '').toLowerCase()
+          case 'ad_user': return (d.ad_user || '').toLowerCase()
+          case 'estimated_files_gb': return Number(d.estimated_files_gb || 0)
+          case 'category': return d.category || ''
+          case 'backup_profile': return d.backup_profile || ''
+          case 'latest_job': return d.latest_job?.status || 'ZZZ'
+          default: return Number(d.id || 0)
+        }
+      }
+      const va = getVal(a)
+      const vb = getVal(b)
+      if (va < vb) return -1 * m
+      if (va > vb) return 1 * m
+      return 0
+    })
+
+  const filteredJobs = jobs
+    .filter((j) => {
+      if (jobFilterCat && j.category_snapshot !== jobFilterCat) return false
+      if (jobFilterProfile && j.profile !== jobFilterProfile) return false
+      if (jobFilterStatus && j.status !== jobFilterStatus) return false
+      if (jobSearch) {
+        const q = jobSearch.toLowerCase()
+        const hay =
+          (j.hostname || '').toLowerCase().includes(q) ||
+          (j.ad_user || '').toLowerCase().includes(q) ||
+          (j.department || '').toLowerCase().includes(q) ||
+          String(j.id).includes(q)
+        if (!hay) return false
+      }
+      return true
+    })
+    .sort((a, b) => {
+      const m = jobSort.dir === 'asc' ? 1 : -1
+      const getVal = (j) => {
+        switch (jobSort.key) {
+          case 'id': return Number(j.id || 0)
+          case 'hostname': return (j.hostname || '').toLowerCase()
+          case 'category_snapshot': return j.category_snapshot || ''
+          case 'profile': return j.profile || ''
+          case 'status': return j.status || ''
+          case 'progress_percent': return Number(j.progress_percent || 0)
+          case 'uploaded_bytes': return Number(j.uploaded_bytes || 0)
+          default: return Number(j.id || 0)
+        }
+      }
+      const va = getVal(a)
+      const vb = getVal(b)
+      if (va < vb) return -1 * m
+      if (va > vb) return 1 * m
+      return 0
+    })
+
+  function exportDevicesExcel() {
+    const rows = filteredDevices.map((d) => ({
+      Equipo: d.hostname,
+      Estado_Linea: d.is_online ? 'En línea' : 'Desconectado',
+      IP: d.ip_address || '',
+      VLAN: d.subnet_vlan || '',
+      Usuario_AD: d.ad_user || '',
+      Departamento: d.department || '',
+      Sistema_Operativo: d.os_version || '',
+      Categoria: d.category,
+      Perfil_Respaldo: d.backup_profile,
+      Estimado_Inicial_GB: d.initial_estimated_files_gb ?? d.estimated_files_gb ?? 0,
+      Estimado_Actual_GB: d.estimated_files_gb ?? 0,
+      Disco_Usado_Inicial_GB: d.initial_disk_used_gb ?? d.disk_used_gb ?? 0,
+      Disco_Usado_Actual_GB: d.disk_used_gb ?? 0,
+      Variacion_Disco_GB: d.disk_delta_gb ?? 0,
+      Ultimo_Respaldo: d.latest_job ? d.latest_job.status : 'Sin respaldos',
+      Codigo_Acta: d.latest_job?.acta_code || '',
+    }))
+    const ws = XLSX.utils.json_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Inventario_Equipos')
+    const today = new Date().toISOString().slice(0, 10)
+    XLSX.writeFile(wb, `Inventario_Equipos_CMDS_${today}.xlsx`)
+  }
+
+  function exportJobsExcel() {
+    const rows = filteredJobs.map((j) => ({
+      ID: j.id,
+      Equipo: j.hostname,
+      Usuario_AD: j.ad_user || '',
+      Departamento: j.department || '',
+      VLAN: j.subnet_vlan || '',
+      Categoria: j.category_snapshot,
+      Perfil: j.profile,
+      Estado: j.status,
+      Progreso_Pct: j.progress_percent,
+      Transferido_GB: Number(((j.uploaded_bytes || 0) / 1024 ** 3).toFixed(2)),
+      Total_Estimado_GB: Number((((j.display_total_bytes || j.total_bytes || 0)) / 1024 ** 3).toFixed(2)),
+      Paquetes: j.files_count || 0,
+      SHA256_Manifiesto: j.manifest_sha256 || '',
+      Codigo_Acta: j.acta_code || '',
+      Inicio_UTC: j.started_at || '',
+      Termino_UTC: j.finished_at || '',
+      Error: j.error_message || '',
+    }))
+    const ws = XLSX.utils.json_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Cola_Respaldos')
+    const today = new Date().toISOString().slice(0, 10)
+    XLSX.writeFile(wb, `Cola_Respaldos_CMDS_${today}.xlsx`)
+  }
 
   function toggleSelect(id) {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
@@ -763,6 +875,10 @@ export default function App() {
               <span style={{ fontSize: 12, color: '#64748b', marginLeft: 'auto' }}>
                 Mostrando <b>{filteredDevices.length}</b> de <b>{devices.length}</b>
               </span>
+              <button className="btn btn-sm btn-accent" onClick={exportDevicesExcel}>
+                <FileSpreadsheet size={14} />
+                Exportar Excel
+              </button>
             </div>
 
             {selectedIds.length > 0 && (
@@ -798,13 +914,27 @@ export default function App() {
                       onChange={toggleSelectAll}
                     />
                   </th>
-                  <th>Equipo</th>
-                  <th>IP / VLAN</th>
-                  <th>Usuario AD / Depto</th>
-                  <th>Estimado</th>
-                  <th>Categoría</th>
-                  <th>Perfil</th>
-                  <th>Último Respaldo</th>
+                  <th className="sortable" onClick={() => toggleSort(setDevSort, devSort, 'hostname')}>
+                    Equipo{sortIndicator(devSort, 'hostname')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setDevSort, devSort, 'ip_address')}>
+                    IP / VLAN{sortIndicator(devSort, 'ip_address')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setDevSort, devSort, 'ad_user')}>
+                    Usuario AD / Depto{sortIndicator(devSort, 'ad_user')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setDevSort, devSort, 'estimated_files_gb')}>
+                    Estimado{sortIndicator(devSort, 'estimated_files_gb')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setDevSort, devSort, 'category')}>
+                    Categoría{sortIndicator(devSort, 'category')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setDevSort, devSort, 'backup_profile')}>
+                    Perfil{sortIndicator(devSort, 'backup_profile')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setDevSort, devSort, 'latest_job')}>
+                    Último Respaldo{sortIndicator(devSort, 'latest_job')}
+                  </th>
                   <th>Acción</th>
                 </tr>
               </thead>
@@ -841,8 +971,17 @@ export default function App() {
                         <div style={{ fontSize: 11, color: '#64748b' }}>{d.department}</div>
                       </td>
                       <td>
-                        <div>Archivos: {d.estimated_files_gb} GB</div>
-                        <div style={{ fontSize: 11, color: '#64748b' }}>Disco: {d.disk_used_gb} GB</div>
+                        <div>
+                          <b>Actual: {d.estimated_files_gb} GB</b>
+                        </div>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>
+                          Inicial: {d.initial_estimated_files_gb ?? d.estimated_files_gb} GB • Disco: {d.disk_used_gb} GB
+                        </div>
+                        {typeof d.disk_delta_gb === 'number' && d.disk_delta_gb <= -1.0 && (
+                          <div style={{ fontSize: 11, fontWeight: 700, color: '#cf3861' }}>
+                            ▼ {d.disk_delta_gb} GB desde registro inicial
+                          </div>
+                        )}
                       </td>
                       <td>
                         <select
@@ -945,18 +1084,36 @@ export default function App() {
               <span style={{ fontSize: 12, color: '#64748b', marginLeft: 'auto' }}>
                 Mostrando <b>{filteredJobs.length}</b> de <b>{jobs.length}</b>
               </span>
+              <button className="btn btn-sm btn-accent" onClick={exportJobsExcel}>
+                <FileSpreadsheet size={14} />
+                Exportar Excel
+              </button>
             </div>
 
             <table>
               <thead>
                 <tr>
-                  <th>ID</th>
-                  <th>Equipo / Usuario</th>
-                  <th>Categoría</th>
-                  <th>Perfil</th>
-                  <th>Estado</th>
-                  <th>Progreso</th>
-                  <th>Transferido / Total</th>
+                  <th className="sortable" onClick={() => toggleSort(setJobSort, jobSort, 'id')}>
+                    ID{sortIndicator(jobSort, 'id')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setJobSort, jobSort, 'hostname')}>
+                    Equipo / Usuario{sortIndicator(jobSort, 'hostname')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setJobSort, jobSort, 'category_snapshot')}>
+                    Categoría{sortIndicator(jobSort, 'category_snapshot')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setJobSort, jobSort, 'profile')}>
+                    Perfil{sortIndicator(jobSort, 'profile')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setJobSort, jobSort, 'status')}>
+                    Estado{sortIndicator(jobSort, 'status')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setJobSort, jobSort, 'progress_percent')}>
+                    Progreso{sortIndicator(jobSort, 'progress_percent')}
+                  </th>
+                  <th className="sortable" onClick={() => toggleSort(setJobSort, jobSort, 'uploaded_bytes')}>
+                    Transferido / Total{sortIndicator(jobSort, 'uploaded_bytes')}
+                  </th>
                   <th>SHA-256 / Acta</th>
                   <th>Control</th>
                 </tr>

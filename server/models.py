@@ -48,6 +48,8 @@ class Device(Base):
     disk_total_gb = Column(Float, default=0.0)
     disk_used_gb = Column(Float, default=0.0)
     estimated_files_gb = Column(Float, default=0.0)
+    initial_disk_used_gb = Column(Float, nullable=True)
+    initial_estimated_files_gb = Column(Float, nullable=True)
     # PENDIENTE | SLEP | DESVINCULADO | CONTINUA
     category = Column(String(32), nullable=False, default="PENDIENTE", index=True)
     # SOLO_ARCHIVOS | IMAGEN_COMPLETA | HIBRIDO
@@ -135,7 +137,22 @@ def build_engine(db_path: str):
     return engine
 
 
+def _ensure_migrations(engine) -> None:
+    """Agrega columnas nuevas en bases SQLite existentes sin perder datos."""
+    with engine.begin() as conn:
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(devices)").fetchall()}
+        if "initial_disk_used_gb" not in cols:
+            conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN initial_disk_used_gb FLOAT")
+            conn.exec_driver_sql("UPDATE devices SET initial_disk_used_gb = disk_used_gb WHERE initial_disk_used_gb IS NULL")
+        if "initial_estimated_files_gb" not in cols:
+            conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN initial_estimated_files_gb FLOAT")
+            conn.exec_driver_sql(
+                "UPDATE devices SET initial_estimated_files_gb = estimated_files_gb WHERE initial_estimated_files_gb IS NULL"
+            )
+
+
 def create_session_factory(db_path: str):
     engine = build_engine(db_path)
     Base.metadata.create_all(bind=engine)
+    _ensure_migrations(engine)
     return engine, sessionmaker(autocommit=False, autoflush=False, bind=engine)

@@ -219,6 +219,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             last_seen = last_seen.replace(tzinfo=timezone.utc)
         is_online = bool(last_seen and (now - last_seen) <= timedelta(minutes=5))
         latest_job = sorted(d.jobs, key=lambda j: j.id, reverse=True)[0] if d.jobs else None
+        init_disk = d.initial_disk_used_gb if d.initial_disk_used_gb is not None else d.disk_used_gb
+        init_files = d.initial_estimated_files_gb if d.initial_estimated_files_gb is not None else d.estimated_files_gb
+        disk_delta = round((d.disk_used_gb or 0.0) - (init_disk or 0.0), 2)
         return {
             "id": d.id,
             "hostname": d.hostname,
@@ -230,6 +233,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "disk_total_gb": d.disk_total_gb,
             "disk_used_gb": d.disk_used_gb,
             "estimated_files_gb": d.estimated_files_gb,
+            "initial_disk_used_gb": init_disk,
+            "initial_estimated_files_gb": init_files,
+            "disk_delta_gb": disk_delta,
             "category": d.category,
             "backup_profile": d.backup_profile,
             "notes": d.notes,
@@ -696,13 +702,21 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 disk_total_gb=body.disk_total_gb,
                 disk_used_gb=body.disk_used_gb,
                 estimated_files_gb=body.estimated_files_gb,
+                initial_disk_used_gb=body.disk_used_gb,
+                initial_estimated_files_gb=body.estimated_files_gb,
                 category=body.category if body.category in VALID_CATEGORIES else "PENDIENTE",
                 backup_profile=body.backup_profile if body.backup_profile in VALID_PROFILES else "SOLO_ARCHIVOS",
                 agent_version=body.agent_version,
                 last_seen=utcnow(),
             )
             db.add(device)
-            log_audit(db, f"agent:{hostname}", "AGENT_REGISTER", hostname, f"IP {client_ip} | VLAN {body.subnet_vlan}")
+            log_audit(
+                db,
+                f"agent:{hostname}",
+                "AGENT_REGISTER",
+                hostname,
+                f"IP {client_ip} | VLAN {body.subnet_vlan} | Inicial: Disco {body.disk_used_gb} GB / Est. {body.estimated_files_gb} GB",
+            )
         else:
             device.ip_address = client_ip or device.ip_address
             if body.subnet_vlan:
@@ -716,6 +730,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             device.disk_total_gb = body.disk_total_gb or device.disk_total_gb
             device.disk_used_gb = body.disk_used_gb or device.disk_used_gb
             device.estimated_files_gb = body.estimated_files_gb or device.estimated_files_gb
+            if device.initial_disk_used_gb is None and body.disk_used_gb:
+                device.initial_disk_used_gb = body.disk_used_gb
+            if device.initial_estimated_files_gb is None and body.estimated_files_gb:
+                device.initial_estimated_files_gb = body.estimated_files_gb
             device.agent_version = body.agent_version
             device.last_seen = utcnow()
 

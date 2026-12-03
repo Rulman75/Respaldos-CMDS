@@ -666,6 +666,17 @@ th {
   background: #f8fafc;
 }
 
+th.sortable {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+th.sortable:hover {
+  background: #eef5fb;
+  color: var(--cmds-blue-dark);
+}
+
 .badge {
   display: inline-block;
   padding: 3px 9px;
