@@ -40,6 +40,8 @@ export default function App() {
   const [users, setUsers] = useState([])
   const [selectedIds, setSelectedIds] = useState([])
   const [filterCat, setFilterCat] = useState('')
+  const [filterProfile, setFilterProfile] = useState('')
+  const [filterLastBackup, setFilterLastBackup] = useState('')
   const [search, setSearch] = useState('')
   const [bulkCat, setBulkCat] = useState('SLEP')
   const [bulkProfile, setBulkProfile] = useState('SOLO_ARCHIVOS')
@@ -129,13 +131,25 @@ export default function App() {
     setSummary(null)
   }
 
+  const filteredDevices = devices.filter((d) => {
+    if (filterProfile && d.backup_profile !== filterProfile) return false
+    if (filterLastBackup) {
+      const st = d.latest_job ? d.latest_job.status : 'SIN_RESPALDO'
+      if (st !== filterLastBackup) return false
+    }
+    return true
+  })
+
   function toggleSelect(id) {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   }
 
   function toggleSelectAll() {
-    if (selectedIds.length === devices.length) setSelectedIds([])
-    else setSelectedIds(devices.map((d) => d.id))
+    if (filteredDevices.length > 0 && filteredDevices.every((d) => selectedIds.includes(d.id))) {
+      setSelectedIds([])
+    } else {
+      setSelectedIds(filteredDevices.map((d) => d.id))
+    }
   }
 
   async function handleBulkClassify() {
@@ -681,21 +695,54 @@ export default function App() {
             <div className="toolbar">
               <input
                 className="input"
-                style={{ minWidth: 260 }}
-                placeholder="Buscar por hostname, usuario AD, depto, IP o VLAN..."
+                style={{ minWidth: 230, flex: '1 1 230px' }}
+                placeholder="Buscar por equipo, usuario AD, depto, IP o VLAN..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
-              <select value={filterCat} onChange={(e) => setFilterCat(e.target.value)}>
-                <option value="">Todas las categorías</option>
+              <select value={filterCat} onChange={(e) => setFilterCat(e.target.value)} title="Filtrar por Categoría">
+                <option value="">Categoría: Todas</option>
                 <option value="PENDIENTE">Pendiente</option>
                 <option value="SLEP">SLEP</option>
                 <option value="DESVINCULADO">Desvinculado</option>
                 <option value="CONTINUA">Continúa</option>
               </select>
-              <button className="btn" onClick={loadAll}>
-                Actualizar
-              </button>
+              <select value={filterProfile} onChange={(e) => setFilterProfile(e.target.value)} title="Filtrar por Perfil">
+                <option value="">Perfil: Todos</option>
+                <option value="SOLO_ARCHIVOS">SOLO_ARCHIVOS</option>
+                <option value="IMAGEN_COMPLETA">IMAGEN_COMPLETA</option>
+                <option value="HIBRIDO">HIBRIDO</option>
+              </select>
+              <select
+                value={filterLastBackup}
+                onChange={(e) => setFilterLastBackup(e.target.value)}
+                title="Filtrar por Último Respaldo"
+              >
+                <option value="">Último respaldo: Todos</option>
+                <option value="SIN_RESPALDO">Sin respaldos</option>
+                <option value="EN_COLA">EN_COLA</option>
+                <option value="EN_PROGRESO">EN_PROGRESO</option>
+                <option value="PAUSADO">PAUSADO</option>
+                <option value="COMPLETADO">COMPLETADO</option>
+                <option value="ERROR">ERROR</option>
+                <option value="CANCELADO">CANCELADO</option>
+              </select>
+              {(search || filterCat || filterProfile || filterLastBackup) && (
+                <button
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setSearch('')
+                    setFilterCat('')
+                    setFilterProfile('')
+                    setFilterLastBackup('')
+                  }}
+                >
+                  Limpiar filtros
+                </button>
+              )}
+              <span style={{ fontSize: 12, color: '#64748b', marginLeft: 'auto' }}>
+                Mostrando <b>{filteredDevices.length}</b> de <b>{devices.length}</b>
+              </span>
             </div>
 
             {selectedIds.length > 0 && (
@@ -727,7 +774,7 @@ export default function App() {
                   <th>
                     <input
                       type="checkbox"
-                      checked={devices.length > 0 && selectedIds.length === devices.length}
+                      checked={filteredDevices.length > 0 && filteredDevices.every((d) => selectedIds.includes(d.id))}
                       onChange={toggleSelectAll}
                     />
                   </th>
@@ -742,14 +789,16 @@ export default function App() {
                 </tr>
               </thead>
               <tbody>
-                {devices.length === 0 ? (
+                {filteredDevices.length === 0 ? (
                   <tr>
                     <td colSpan={9} style={{ textAlign: 'center', color: '#64748b', padding: 28 }}>
-                      Aún no hay equipos registrados. Ejecuta el agente portátil en un equipo cliente.
+                      {devices.length === 0
+                        ? 'Aún no hay equipos registrados. Ejecuta el agente portátil en un equipo cliente.'
+                        : 'No hay equipos que coincidan con los filtros seleccionados.'}
                     </td>
                   </tr>
                 ) : (
-                  devices.map((d) => (
+                  filteredDevices.map((d) => (
                     <tr key={d.id}>
                       <td>
                         <input
