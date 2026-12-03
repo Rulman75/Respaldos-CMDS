@@ -1114,6 +1114,7 @@ export default function App() {
                   <th className="sortable" onClick={() => toggleSort(setJobSort, jobSort, 'uploaded_bytes')}>
                     Transferido / Total{sortIndicator(jobSort, 'uploaded_bytes')}
                   </th>
+                  <th>Paquete en Curso</th>
                   <th>SHA-256 / Acta</th>
                   <th>Control</th>
                 </tr>
@@ -1121,7 +1122,7 @@ export default function App() {
               <tbody>
                 {filteredJobs.length === 0 ? (
                   <tr>
-                    <td colSpan={9} style={{ textAlign: 'center', color: '#64748b', padding: 28 }}>
+                    <td colSpan={10} style={{ textAlign: 'center', color: '#64748b', padding: 28 }}>
                       {jobs.length === 0
                         ? 'No hay trabajos de respaldo en cola o finalizados.'
                         : 'No hay respaldos que coincidan con los filtros seleccionados.'}
@@ -1161,8 +1162,26 @@ export default function App() {
                         {' / '}
                         <span>{formatBytes(j.display_total_bytes || j.total_bytes)}</span>
                         <div style={{ fontSize: 11, color: '#64748b' }}>
-                          {j.files_count} paquetes {j.status === 'EN_PROGRESO' ? '(estimado)' : ''}
+                          {j.completed_packages ?? j.files_count} paq. ok {j.status === 'EN_PROGRESO' ? '(estimado)' : ''}
                         </div>
+                      </td>
+                      <td>
+                        {j.status === 'EN_PROGRESO' && j.current_package ? (
+                          <div>
+                            <div className="mono" style={{ fontWeight: 700, color: '#016098', maxWidth: 185, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={j.current_package}>
+                              {j.current_package}
+                            </div>
+                            <div style={{ fontSize: 11, color: '#64748b' }}>
+                              Bloques: <b>{j.current_pkg_chunks_done}/{j.current_pkg_chunks_total}</b>
+                            </div>
+                          </div>
+                        ) : j.status === 'COMPLETADO' ? (
+                          <span style={{ fontSize: 12, color: '#15803d', fontWeight: 600 }}>
+                            {j.completed_packages ?? j.files_count} paq. verificados
+                          </span>
+                        ) : (
+                          <span style={{ color: '#94a3b8' }}>—</span>
+                        )}
                       </td>
                       <td className="mono">
                         {j.manifest_sha256 ? `${j.manifest_sha256.slice(0, 14)}...` : '—'}

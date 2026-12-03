@@ -278,6 +278,19 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 progress = round(min(99.0, (uploaded / display_total) * 100), 1)
             else:
                 progress = 0.0
+        latest_upload = sorted(j.uploads, key=lambda u: u.created_at or utcnow(), reverse=True)[0] if j.uploads else None
+        completed_packages = sum(1 for u in j.uploads if u.completed and u.artifact_type != "MANIFIESTO")
+        current_pkg = None
+        current_pkg_chunks_done = 0
+        current_pkg_chunks_total = 0
+        if latest_upload and latest_upload.artifact_type != "MANIFIESTO":
+            current_pkg = latest_upload.relative_path
+            try:
+                current_pkg_chunks_done = len(json.loads(latest_upload.received_chunks_json or "[]"))
+            except Exception:
+                current_pkg_chunks_done = 0
+            current_pkg_chunks_total = latest_upload.total_chunks or 0
+
         return {
             "id": j.id,
             "device_id": j.device_id,
@@ -294,6 +307,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "uploaded_bytes": uploaded,
             "progress_percent": progress,
             "files_count": j.files_count,
+            "completed_packages": completed_packages or (j.files_count or 0),
+            "current_package": current_pkg,
+            "current_pkg_chunks_done": current_pkg_chunks_done,
+            "current_pkg_chunks_total": current_pkg_chunks_total,
             "bandwidth_limit_mbps": j.bandwidth_limit_mbps,
             "storage_path": j.storage_path,
             "manifest_sha256": j.manifest_sha256,
