@@ -122,13 +122,11 @@ function Get-UserTargetFolders {
         } catch { }
     }
 
-    # 3. Carpetas OneDrive Corporativo y Personal (si existen)
-    foreach ($odVar in @($env:OneDriveCommercial, $env:OneDrive)) {
-        if ($odVar -and (Test-Path $odVar)) {
-            $folders += (Get-Item $odVar)
-        }
+    # 3. Solo OneDrive Corporativo (excluye OneDrive Personal para evitar respaldar datos privados)
+    if ($env:OneDriveCommercial -and (Test-Path $env:OneDriveCommercial)) {
+        $folders += (Get-Item $env:OneDriveCommercial)
     }
-    Get-ChildItem -Path $profileRoot -Directory -Filter "OneDrive*" -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-ChildItem -Path $profileRoot -Directory -Filter "OneDrive - *" -ErrorAction SilentlyContinue | ForEach-Object {
         $folders += $_
     }
 
@@ -322,6 +320,13 @@ function Backup-FolderInVolumes {
         Get-ChildItem -Path $Folder.FullName -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
             $file = $_
             $full = $file.FullName
+
+            # Omitir archivos "Solo en la nube" (OneDrive Files On-Demand: Offline / RecallOnDataAccess / RecallOnOpen)
+            # Evita disparar descargas desde Internet y notificaciones de Windows al usuario.
+            if (([int]$file.Attributes -band 0x00441000) -ne 0) {
+                $skippedCount++
+                return
+            }
 
             # Excluir temporales y directorios de dependencias pesadas
             if ($file.Name -like "*.tmp" -or $file.Name -like "~$*" -or $file.Name -eq "desktop.ini" -or $file.Name -eq "thumbs.db") {
