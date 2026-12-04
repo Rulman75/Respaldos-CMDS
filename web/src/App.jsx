@@ -344,6 +344,19 @@ export default function App() {
     }
   }
 
+  const stalledJobs = jobs.filter((j) => j.status === 'EN_PROGRESO' && j.agent_online === false)
+
+  async function handlePauseStalledJobs() {
+    if (!stalledJobs.length) return
+    try {
+      await Promise.all(stalledJobs.map((j) => apiRequest(`/api/jobs/${j.id}/pause`, { method: 'POST' })))
+      notify(`Se pausaron ${stalledJobs.length} respaldos sin agente para liberar canales`)
+      await loadAll()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
   async function handleSaveSettings(e) {
     e.preventDefault()
     try {
@@ -641,6 +654,21 @@ export default function App() {
             <b>Alerta de Capacidad Estimada:</b> Los equipos registrados requieren aproximadamente{' '}
             <b>{summary.estimated_pending_gb} GB</b> y el disco actual dispone de <b>{disk.free_gb} GB</b> libres.
             Planifica el respaldo por lotes o prioriza el perfil <i>SOLO_ARCHIVOS</i> donde corresponda.
+          </div>
+        )}
+
+        {stalledJobs.length > 0 && (
+          <div className="alert alert-danger" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertCircle size={18} style={{ flexShrink: 0 }} />
+              <span>
+                <b>Alerta de canal bloqueado:</b> {stalledJobs.length} equipo(s) en <b>EN_PROGRESO</b> tienen el agente
+                desconectado/apagado (<b>{stalledJobs.map((j) => j.hostname).join(', ')}</b>).
+              </span>
+            </div>
+            <button className="btn btn-danger btn-sm" onClick={handlePauseStalledJobs}>
+              Pausar desconectados y liberar canales
+            </button>
           </div>
         )}
 
@@ -1142,10 +1170,13 @@ export default function App() {
                     </td>
                   </tr>
                 ) : (
-                  filteredJobs.map((j) => (
-                    <tr key={j.id}>
+                  filteredJobs.map((j) => {
+                    const isStalled = j.status === 'EN_PROGRESO' && j.agent_online === false
+                    return (
+                    <tr key={j.id} style={isStalled ? { background: 'rgba(235, 86, 127, 0.06)' } : undefined}>
                       <td>#{j.id}</td>
                       <td>
+                        <span className={`dot ${j.agent_online ? 'dot-on' : 'dot-off'}`} title={j.agent_online ? 'Agente en línea' : 'Agente desconectado'} />
                         <b>{j.hostname}</b>
                         <div style={{ fontSize: 11, color: '#64748b' }}>
                           {j.ad_user} • {j.department}
@@ -1160,6 +1191,13 @@ export default function App() {
                       <td>{j.profile}</td>
                       <td>
                         <span className={`badge badge-${j.status}`}>{j.status}</span>
+                        {isStalled && (
+                          <div style={{ marginTop: 4 }}>
+                            <span className="badge badge-ERROR">
+                              SIN AGENTE {typeof j.minutes_since_seen === 'number' ? `(${j.minutes_since_seen}m)` : ''}
+                            </span>
+                          </div>
+                        )}
                         {j.error_message && (
                           <div style={{ fontSize: 11, color: '#b91c1c', maxWidth: 200 }}>{j.error_message}</div>
                         )}
@@ -1229,7 +1267,8 @@ export default function App() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    )
+                  })
                 )}
               </tbody>
             </table>

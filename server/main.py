@@ -291,6 +291,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 current_pkg_chunks_done = 0
             current_pkg_chunks_total = latest_upload.total_chunks or 0
 
+        now = utcnow()
+        agent_online = False
+        minutes_since_seen = None
+        if j.device and j.device.last_seen:
+            ls = j.device.last_seen
+            if ls.tzinfo is None:
+                ls = ls.replace(tzinfo=timezone.utc)
+            delta_min = int((now - ls).total_seconds() // 60)
+            minutes_since_seen = max(0, delta_min)
+            agent_online = (now - ls) <= timedelta(minutes=5)
+
         return {
             "id": j.id,
             "device_id": j.device_id,
@@ -298,6 +309,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "ad_user": j.device.ad_user if j.device else "—",
             "department": j.device.department if j.device else "—",
             "subnet_vlan": j.device.subnet_vlan if j.device else "—",
+            "agent_online": agent_online,
+            "minutes_since_seen": minutes_since_seen,
             "category_snapshot": j.category_snapshot,
             "profile": j.profile,
             "status": j.status,
