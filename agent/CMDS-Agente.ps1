@@ -56,16 +56,33 @@ function Invoke-ApiJson {
     param(
         [string]$Method,
         [string]$Path,
-        [object]$Body = $null
+        [object]$Body = $null,
+        [int]$MaxRetries = 4
     )
-    $headers = @{ "X-Agent-Token" = $AgentToken }
+    $headers = @{ "X-Agent-Token" = $AgentToken; "Connection" = "close" }
     $uri = "$ServerUrl$Path"
-    if ($null -ne $Body) {
-        $json = $Body | ConvertTo-Json -Depth 6 -Compress
-        return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($json))
-    } else {
-        return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers
+    $lastErr = $null
+    for ($attempt = 1; $attempt -le $MaxRetries; $attempt++) {
+        try {
+            if ($null -ne $Body) {
+                $json = $Body | ConvertTo-Json -Depth 6 -Compress
+                return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec 300
+            } else {
+                return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -TimeoutSec 300
+            }
+        } catch {
+            $lastErr = $_
+            $statusCode = 0
+            try { $statusCode = [int]$_.Exception.Response.StatusCode } catch { }
+            if ($statusCode -in @(400, 401, 403, 404, 409, 422, 507)) {
+                throw
+            }
+            if ($attempt -lt $MaxRetries) {
+                Start-Sleep -Seconds (3 * $attempt)
+            }
+        }
     }
+    throw $lastErr
 }
 
 function Get-FileSha256 {
