@@ -467,6 +467,7 @@ function Execute-BackupJob {
             total_bytes     = $totalUploadedBytes
         }
         Write-AgentLog "[OK] Respaldo #$jobId completado! Acta generada: $($completeResp.acta_code)" "OK"
+        Disable-AgentAutoStart
     } catch {
         $errMsg = $_.Exception.Message
         if ($errMsg -like "Transferencia detenida (409)*" -or $errMsg -like "Transferencia detenida (507)*") {
@@ -509,6 +510,27 @@ Write-AgentLog "Esperando orden desde el Panel Web de TI..."
 
 $MyScriptPath = $MyInvocation.MyCommand.Path
 $MyScriptSha = if ($MyScriptPath -and (Test-Path $MyScriptPath)) { Get-FileSha256 -FilePath $MyScriptPath } else { "" }
+
+$AutoStartRegPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+$AutoStartName = "CMDSBackupAgent"
+
+function Enable-AgentAutoStart {
+    if (-not $MyScriptPath -or ($MyScriptPath -notlike "C:\CMDS-Backup-Temp\*")) { return }
+    try {
+        $cmd = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$MyScriptPath`" -ConfigPath `"$ConfigPath`""
+        Set-ItemProperty -Path $AutoStartRegPath -Name $AutoStartName -Value $cmd -ErrorAction SilentlyContinue
+        Write-AgentLog "Auto-arranque temporal activado para reconectar tras reinicios." "INFO"
+    } catch { }
+}
+
+function Disable-AgentAutoStart {
+    try {
+        Remove-ItemProperty -Path $AutoStartRegPath -Name $AutoStartName -ErrorAction SilentlyContinue
+        Write-AgentLog "Auto-arranque temporal eliminado tras completar el respaldo." "INFO"
+    } catch { }
+}
+
+Enable-AgentAutoStart
 
 function Try-SelfUpdate {
     param([string]$ExpectedSha)
