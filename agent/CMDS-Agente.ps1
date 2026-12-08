@@ -57,18 +57,18 @@ function Invoke-ApiJson {
         [string]$Method,
         [string]$Path,
         [object]$Body = $null,
-        [int]$MaxRetries = 4
+        [int]$MaxRetries = 6
     )
-    $headers = @{ "X-Agent-Token" = $AgentToken; "Connection" = "close" }
+    $headers = @{ "X-Agent-Token" = $AgentToken }
     $uri = "$ServerUrl$Path"
     $lastErr = $null
     for ($attempt = 1; $attempt -le $MaxRetries; $attempt++) {
         try {
             if ($null -ne $Body) {
                 $json = $Body | ConvertTo-Json -Depth 6 -Compress
-                return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec 300
+                return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec 300 -DisableKeepAlive
             } else {
-                return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -TimeoutSec 300
+                return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -TimeoutSec 300 -DisableKeepAlive
             }
         } catch {
             $lastErr = $_

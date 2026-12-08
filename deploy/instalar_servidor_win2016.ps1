@@ -64,7 +64,7 @@ if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContin
 # 4. Registrar servicio automático vía Tarea Programada (SYSTEM)
 $taskName = "CMDS-Backup-Manager-Server"
 $uvicornExe = Join-Path $venvPath "Scripts\uvicorn.exe"
-$action = New-ScheduledTaskAction -Execute $uvicornExe -Argument "server.main:app --host 0.0.0.0 --port $Port" -WorkingDirectory $RepoRoot
+$action = New-ScheduledTaskAction -Execute $uvicornExe -Argument "server.main:app --host 0.0.0.0 --port $Port --timeout-keep-alive 60" -WorkingDirectory $RepoRoot
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
