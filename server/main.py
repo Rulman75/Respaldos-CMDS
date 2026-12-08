@@ -624,16 +624,27 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             )
 
         created = []
+        skipped = []
         for dev_id in body.device_ids:
             device = db.query(Device).filter(Device.id == dev_id).first()
             if not device:
                 continue
             active = (
                 db.query(BackupJob)
-                .filter(BackupJob.device_id == dev_id, BackupJob.status.in_(["EN_COLA", "EN_PROGRESO", "PAUSADO"]))
+                .filter(BackupJob.device_id == dev_id, BackupJob.status.in_(["EN_COLA", "EN_PROGRESO", "PAUSADO", "ERROR"]))
+                .order_by(BackupJob.id.desc())
                 .first()
             )
             if active:
+                if active.status == "ERROR":
+                    # Reanudar el trabajo en ERROR en lugar de crear un duplicado
+                    active.status = "EN_COLA"
+                    active.error_message = None
+                    active.bandwidth_limit_mbps = body.bandwidth_limit_mbps or cfg.default_bandwidth_mbps
+                    log_audit(db, user.username, "JOB_AUTO_RESUME", device.hostname, f"Reanudado Job #{active.id} sin duplicar")
+                    created.append(serialize_job(active))
+                else:
+                    skipped.append(f"{device.hostname} (ya está {active.status})")
                 continue
 
             profile = body.profile_override or device.backup_profile
@@ -662,7 +673,23 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             created.append(serialize_job(job))
 
         db.commit()
-        return {"created": created, "count": len(created)}
+        return {"created": created, "count": len(created), "skipped": skipped}
+
+    @app.delete("/api/jobs/{job_id}")
+    def delete_job(job_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)):
+        job = db.query(BackupJob).filter(BackupJob.id == job_id).first()
+        if not job:
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado")
+        if job.status not in ("CANCELADO", "ERROR"):
+            raise HTTPException(
+                status_code=400,
+                detail="Solo se pueden eliminar trabajos en estado CANCELADO o ERROR (primero cancélalo si está activo).",
+            )
+        host = job.device.hostname if job.device else f"Job #{job.id}"
+        db.delete(job)
+        log_audit(db, user.username, "DELETE_JOB", host, f"Eliminado registro duplicado/cancelado Job #{job_id}")
+        db.commit()
+        return {"deleted": job_id}
 
     @app.post("/api/jobs/{job_id}/{action}")
     def control_job(job_id: int, action: str, user: User = Depends(require_user), db: Session = Depends(get_db)):

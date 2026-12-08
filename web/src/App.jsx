@@ -313,7 +313,8 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ device_ids: ids }),
       })
-      notify(`Se encolaron ${res.count} trabajos de respaldo`)
+      const skipMsg = res.skipped?.length ? ` | Omitidos por duplicado: ${res.skipped.join(', ')}` : ''
+      notify(`Se encolaron/reanudaron ${res.count} trabajos de respaldo${skipMsg}`)
       setSelectedIds([])
       setTab('jobs')
       await loadAll()
@@ -338,6 +339,17 @@ export default function App() {
     try {
       await apiRequest(`/api/jobs/${jobId}/${action}`, { method: 'POST' })
       notify(`Trabajo #${jobId}: acción '${action}' aplicada`)
+      await loadAll()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleDeleteJob(jobId) {
+    if (!window.confirm(`¿Eliminar el registro #${jobId} de la grilla?`)) return
+    try {
+      await apiRequest(`/api/jobs/${jobId}`, { method: 'DELETE' })
+      notify(`Registro #${jobId} eliminado de la grilla`)
       await loadAll()
     } catch (err) {
       setError(err.message)
@@ -1262,6 +1274,11 @@ export default function App() {
                           {j.status !== 'COMPLETADO' && j.status !== 'CANCELADO' && (
                             <button className="btn btn-danger btn-sm" onClick={() => handleJobAction(j.id, 'cancel')}>
                               Cancelar
+                            </button>
+                          )}
+                          {(j.status === 'CANCELADO' || j.status === 'ERROR') && (
+                            <button className="btn btn-sm" onClick={() => handleDeleteJob(j.id)}>
+                              Eliminar
                             </button>
                           )}
                         </div>
