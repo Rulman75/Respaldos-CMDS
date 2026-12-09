@@ -119,6 +119,18 @@ class AuditLog(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class DiskSnapshot(Base):
+    __tablename__ = "disk_snapshots"
+
+    id = Column(Integer, primary_key=True, index=True)
+    device_id = Column(Integer, ForeignKey("devices.id"), nullable=False, index=True)
+    disk_used_gb = Column(Float, nullable=False)
+    estimated_files_gb = Column(Float, nullable=False, default=0.0)
+    delta_from_initial_gb = Column(Float, nullable=False, default=0.0)
+    source = Column(String(32), nullable=False, default="heartbeat")  # register | heartbeat
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 def build_engine(db_path: str):
     engine = create_engine(
         f"sqlite:///{db_path}",

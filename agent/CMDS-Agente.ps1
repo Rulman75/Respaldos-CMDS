@@ -585,12 +585,26 @@ function Try-SelfUpdate {
     }
 }
 
+$hbCounter = 0
 while ($true) {
     try {
+        # Re-medir disco usado cada ~5 minutos (30 ciclos de 10s) para detectar borrado periódico de información
+        if ($hbCounter -gt 0 -and ($hbCounter % 30) -eq 0) {
+            try {
+                $dNow = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
+                if ($dNow) {
+                    $diskUsedGb = [math]::Round(($dNow.Size - $dNow.FreeSpace) / 1GB, 2)
+                    $estFilesGb = [math]::Round($diskUsedGb * 0.4, 2)
+                }
+            } catch { }
+        }
+        $hbCounter++
+
         $hb = Invoke-ApiJson -Method "POST" -Path "/api/agent/heartbeat" -Body @{
             hostname           = $env:COMPUTERNAME
             ip_address         = $net.ip
             estimated_files_gb = $estFilesGb
+            disk_used_gb       = $diskUsedGb
         }
         # Auto-actualizar siempre ANTES de arrancar un trabajo (así aplica correcciones antes de subir)
         if ($hb.latest_agent_sha256) {

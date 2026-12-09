@@ -22,8 +22,8 @@ from sqlalchemy.orm import Session
 
 from server.auth import create_access_token, decode_access_token, hash_password, verify_password
 from server.config import BASE_DIR, Settings, save_settings, settings as default_settings
-from server.models import AuditLog, BackupJob, Device, UploadSession, User, create_session_factory, utcnow
-from server.pdf_generator import generate_acta_pdf
+from server.models import AuditLog, BackupJob, Device, DiskSnapshot, UploadSession, User, create_session_factory, utcnow
+from server.pdf_generator import generate_acta_pdf, generate_data_loss_report_pdf
 
 
 VALID_CATEGORIES = {"PENDIENTE", "SLEP", "DESVINCULADO", "CONTINUA"}
@@ -123,6 +123,7 @@ class HeartbeatRequest(BaseModel):
     hostname: str
     ip_address: Optional[str] = None
     estimated_files_gb: Optional[float] = None
+    disk_used_gb: Optional[float] = None
 
 
 class UploadInitRequest(BaseModel):
@@ -733,6 +734,82 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             for l in logs
         ]
 
+    def _build_data_loss_rows(db: Session, min_drop_gb: float = 0.0) -> list[dict]:
+        devices = db.query(Device).all()
+        rows = []
+        for d in devices:
+            init_disk = d.initial_disk_used_gb if d.initial_disk_used_gb is not None else (d.disk_used_gb or 0.0)
+            curr_disk = d.disk_used_gb or 0.0
+            delta = round(curr_disk - init_disk, 2)
+            drop_gb = round(max(0.0, -delta), 2)
+            if drop_gb < min_drop_gb:
+                continue
+            drop_pct = round((drop_gb / init_disk) * 100, 1) if init_disk > 0 else 0.0
+            latest_job = sorted(d.jobs, key=lambda j: j.id, reverse=True)[0] if d.jobs else None
+            snaps = (
+                db.query(DiskSnapshot)
+                .filter(DiskSnapshot.device_id == d.id)
+                .order_by(DiskSnapshot.id.desc())
+                .limit(5)
+                .all()
+            )
+            rows.append(
+                {
+                    "id": d.id,
+                    "hostname": d.hostname,
+                    "ip_address": d.ip_address,
+                    "subnet_vlan": d.subnet_vlan,
+                    "ad_user": d.ad_user,
+                    "department": d.department,
+                    "category": d.category,
+                    "backup_profile": d.backup_profile,
+                    "initial_disk_used_gb": round(init_disk, 2),
+                    "disk_used_gb": round(curr_disk, 2),
+                    "disk_delta_gb": delta,
+                    "drop_gb": drop_gb,
+                    "drop_percent": drop_pct,
+                    "initial_estimated_files_gb": round(
+                        d.initial_estimated_files_gb if d.initial_estimated_files_gb is not None else (d.estimated_files_gb or 0.0),
+                        2,
+                    ),
+                    "estimated_files_gb": round(d.estimated_files_gb or 0.0, 2),
+                    "latest_job_status": latest_job.status if latest_job else "Sin respaldo",
+                    "acta_code": latest_job.acta_code if latest_job else None,
+                    "last_seen": d.last_seen.isoformat() if d.last_seen else None,
+                    "snapshots_count": len(snaps),
+                }
+            )
+        rows.sort(key=lambda r: r["disk_delta_gb"])
+        return rows
+
+    @app.get("/api/reports/data-loss")
+    def report_data_loss(
+        min_drop_gb: float = 0.0,
+        user: User = Depends(require_user),
+        db: Session = Depends(get_db),
+    ):
+        rows = _build_data_loss_rows(db, min_drop_gb=min_drop_gb)
+        total_drop_gb = round(sum(r["drop_gb"] for r in rows), 2)
+        affected_gt_1gb = sum(1 for r in rows if r["drop_gb"] >= 1.0)
+        return {
+            "items": rows,
+            "total_devices": len(rows),
+            "affected_gt_1gb": affected_gt_1gb,
+            "total_drop_gb": total_drop_gb,
+        }
+
+    @app.get("/api/reports/data-loss/pdf")
+    def report_data_loss_pdf(
+        min_drop_gb: float = 1.0,
+        user: User = Depends(require_user),
+        db: Session = Depends(get_db),
+    ):
+        rows = _build_data_loss_rows(db, min_drop_gb=min_drop_gb)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        out_path = Path(cfg.storage_root) / "_reportes" / f"Reporte_Variacion_CMDS_{stamp}.pdf"
+        generate_data_loss_report_pdf(out_path, rows=rows, min_drop_gb=min_drop_gb, generated_by=user.full_name or user.username)
+        return FileResponse(str(out_path), media_type="application/pdf", filename=f"Reporte_Variacion_CMDS_{stamp}.pdf")
+
     # --- Portable Agent Bundle Download (Anti-Sophos Native PowerShell + Optional Python) ---
     @app.get("/api/download/agent-bundle")
     def download_agent_bundle(request: Request, user: User = Depends(require_user)):
@@ -845,6 +922,30 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             device.ip_address = request.client.host
         if body.estimated_files_gb is not None:
             device.estimated_files_gb = body.estimated_files_gb
+        if body.disk_used_gb is not None and body.disk_used_gb > 0:
+            prev_disk = device.disk_used_gb or 0.0
+            if device.initial_disk_used_gb is None:
+                device.initial_disk_used_gb = body.disk_used_gb
+            device.disk_used_gb = body.disk_used_gb
+            if abs(body.disk_used_gb - prev_disk) >= 0.5:
+                delta_init = round(body.disk_used_gb - (device.initial_disk_used_gb or body.disk_used_gb), 2)
+                db.add(
+                    DiskSnapshot(
+                        device_id=device.id,
+                        disk_used_gb=body.disk_used_gb,
+                        estimated_files_gb=device.estimated_files_gb or 0.0,
+                        delta_from_initial_gb=delta_init,
+                        source="heartbeat",
+                    )
+                )
+                if body.disk_used_gb - prev_disk <= -1.0:
+                    log_audit(
+                        db,
+                        f"agent:{hostname}",
+                        "DISK_DROP_DETECTED",
+                        hostname,
+                        f"Disco bajó de {prev_disk:.2f} GB a {body.disk_used_gb:.2f} GB (delta vs inicial: {delta_init:+.2f} GB)",
+                    )
 
         disk = get_disk_status(cfg.storage_root, cfg.min_free_disk_gb)
         assigned_job = None

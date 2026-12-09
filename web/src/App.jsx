@@ -16,6 +16,8 @@ import {
   AlertCircle,
   RefreshCw,
   FileSpreadsheet,
+  TrendingDown,
+  FileText,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { apiRequest, downloadWithAuth, getToken, setToken } from './api.js'
@@ -52,6 +54,10 @@ export default function App() {
   const [jobFilterStatus, setJobFilterStatus] = useState('')
   const [devSort, setDevSort] = useState({ key: 'estimated_files_gb', dir: 'desc' })
   const [jobSort, setJobSort] = useState({ key: 'id', dir: 'desc' })
+  const [lossReport, setLossReport] = useState(null)
+  const [lossMinDrop, setLossMinDrop] = useState(1)
+  const [lossSearch, setLossSearch] = useState('')
+  const [lossCat, setLossCat] = useState('')
   const [bulkCat, setBulkCat] = useState('SLEP')
   const [bulkProfile, setBulkProfile] = useState('SOLO_ARCHIVOS')
   const [message, setMessage] = useState(null)
@@ -100,6 +106,9 @@ export default function App() {
       if (tab === 'audit') {
         setAudit(await apiRequest('/api/audit'))
       }
+      if (tab === 'dataloss') {
+        setLossReport(await apiRequest(`/api/reports/data-loss?min_drop_gb=${lossMinDrop}`))
+      }
       if (tab === 'settings' && me.role === 'admin') {
         setUsers(await apiRequest('/api/users'))
       }
@@ -107,7 +116,7 @@ export default function App() {
       setError(e.message)
       if (!getToken()) setUser(null)
     }
-  }, [filterCat, search, tab])
+  }, [filterCat, search, tab, lossMinDrop])
 
   useEffect(() => {
     if (getToken()) {
@@ -273,6 +282,43 @@ export default function App() {
     XLSX.utils.book_append_sheet(wb, ws, 'Cola_Respaldos')
     const today = new Date().toISOString().slice(0, 10)
     XLSX.writeFile(wb, `Cola_Respaldos_CMDS_${today}.xlsx`)
+  }
+
+  const filteredLossItems = (lossReport?.items || []).filter((r) => {
+    if (lossCat && r.category !== lossCat) return false
+    if (lossSearch) {
+      const q = lossSearch.toLowerCase()
+      return (
+        (r.hostname || '').toLowerCase().includes(q) ||
+        (r.ad_user || '').toLowerCase().includes(q) ||
+        (r.department || '').toLowerCase().includes(q) ||
+        (r.subnet_vlan || '').toLowerCase().includes(q)
+      )
+    }
+    return true
+  })
+
+  function exportDataLossExcel() {
+    const rows = filteredLossItems.map((r) => ({
+      Equipo: r.hostname,
+      Usuario_AD: r.ad_user || '',
+      Departamento: r.department || '',
+      IP: r.ip_address || '',
+      VLAN: r.subnet_vlan || '',
+      Categoria: r.category,
+      Disco_Inicial_GB: r.initial_disk_used_gb,
+      Disco_Actual_GB: r.disk_used_gb,
+      Variacion_GB: r.disk_delta_gb,
+      Reduccion_Porcentaje: r.drop_percent,
+      Estado_Respaldo: r.latest_job_status,
+      Codigo_Acta: r.acta_code || '',
+      Ultima_Medicion_UTC: r.last_seen || '',
+    }))
+    const ws = XLSX.utils.json_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Control_Variacion')
+    const today = new Date().toISOString().slice(0, 10)
+    XLSX.writeFile(wb, `Control_Variacion_Informacion_CMDS_${today}.xlsx`)
   }
 
   function toggleSelect(id) {
@@ -578,6 +624,10 @@ export default function App() {
             </button>
 
             <div className="nav-section-title">Configuración y Seguridad</div>
+            <button className={tab === 'dataloss' ? 'active' : ''} onClick={() => setTab('dataloss')}>
+              <TrendingDown size={16} />
+              <span>Control de Variación</span>
+            </button>
             <button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>
               <ClipboardList size={16} />
               <span>Auditoría del Sistema</span>
@@ -631,6 +681,7 @@ export default function App() {
               {tab === 'dashboard' && 'Panel de Control de Respaldos'}
               {tab === 'devices' && 'Inventario y Clasificación de Equipos'}
               {tab === 'jobs' && 'Cola de Respaldos y Actas de Custodia'}
+              {tab === 'dataloss' && 'Control de Variación / Posible Borrado de Información'}
               {tab === 'audit' && 'Registro de Auditoría'}
               {tab === 'settings' && 'Configuración del Servidor y Usuarios'}
             </h1>
@@ -1290,6 +1341,138 @@ export default function App() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {tab === 'dataloss' && (
+          <>
+            <div className="kpi-grid">
+              <div className="kpi kpi-desv">
+                <div className="kpi-label">Equipos en Reporte</div>
+                <div className="kpi-value" style={{ color: '#cf3861' }}>
+                  {filteredLossItems.length}
+                </div>
+                <div className="kpi-sub">Con reducción ≥ {lossMinDrop} GB</div>
+              </div>
+              <div className="kpi kpi-cont">
+                <div className="kpi-label">Total Reducido</div>
+                <div className="kpi-value">
+                  {filteredLossItems.reduce((acc, r) => acc + (r.drop_gb || 0), 0).toFixed(2)} GB
+                </div>
+                <div className="kpi-sub">Diferencia acumulada en disco C:</div>
+              </div>
+              <div className="kpi">
+                <div className="kpi-label">Mayor Reducción</div>
+                <div className="kpi-value" style={{ color: '#cf3861' }}>
+                  {filteredLossItems.length ? `${filteredLossItems[0].drop_gb} GB` : '0 GB'}
+                </div>
+                <div className="kpi-sub">
+                  {filteredLossItems.length ? filteredLossItems[0].hostname : 'Sin variaciones'}
+                </div>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="toolbar">
+                <input
+                  className="input"
+                  style={{ minWidth: 220, flex: '1 1 220px' }}
+                  placeholder="Buscar por equipo, usuario, depto o VLAN..."
+                  value={lossSearch}
+                  onChange={(e) => setLossSearch(e.target.value)}
+                />
+                <select value={lossMinDrop} onChange={(e) => setLossMinDrop(Number(e.target.value))}>
+                  <option value={0}>Mostrar: Todos los equipos</option>
+                  <option value={0.5}>Reducción ≥ 0.5 GB</option>
+                  <option value={1}>Reducción ≥ 1 GB</option>
+                  <option value={5}>Reducción ≥ 5 GB</option>
+                  <option value={20}>Reducción ≥ 20 GB</option>
+                </select>
+                <select value={lossCat} onChange={(e) => setLossCat(e.target.value)}>
+                  <option value="">Categoría: Todas</option>
+                  <option value="SLEP">SLEP</option>
+                  <option value="DESVINCULADO">Desvinculado</option>
+                  <option value="CONTINUA">Continúa</option>
+                  <option value="PENDIENTE">Pendiente</option>
+                </select>
+                <button className="btn btn-sm btn-accent" onClick={exportDataLossExcel}>
+                  <FileSpreadsheet size={14} />
+                  Exportar Excel (.xlsx)
+                </button>
+                <button
+                  className="btn btn-sm btn-primary"
+                  onClick={() =>
+                    downloadWithAuth(
+                      `/api/reports/data-loss/pdf?min_drop_gb=${lossMinDrop}`,
+                      `Reporte_Variacion_CMDS.pdf`
+                    )
+                  }
+                >
+                  <FileText size={14} />
+                  Reporte PDF
+                </button>
+              </div>
+
+              <table>
+                <thead>
+                  <tr>
+                    <th>Equipo / VLAN</th>
+                    <th>Usuario AD / Depto</th>
+                    <th>Categoría</th>
+                    <th>Disco Inicial</th>
+                    <th>Disco Actual</th>
+                    <th>Variación</th>
+                    <th>Estado Respaldo</th>
+                    <th>Última Medición</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredLossItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ textAlign: 'center', color: '#64748b', padding: 28 }}>
+                        No se detectan equipos con reducción ≥ {lossMinDrop} GB.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredLossItems.map((r) => (
+                      <tr key={r.id} style={r.drop_gb >= 5 ? { background: 'rgba(235, 86, 127, 0.05)' } : undefined}>
+                        <td>
+                          <b>{r.hostname}</b>
+                          <div className="mono" style={{ fontSize: 11, color: '#64748b' }}>
+                            {r.ip_address || '—'} • {r.subnet_vlan || '—'}
+                          </div>
+                        </td>
+                        <td>
+                          <div>{r.ad_user || '—'}</div>
+                          <div style={{ fontSize: 11, color: '#64748b' }}>{r.department}</div>
+                        </td>
+                        <td>
+                          <span className={`cat-swatch cat-swatch-${r.category}`} aria-label={r.category} />
+                        </td>
+                        <td>{r.initial_disk_used_gb} GB</td>
+                        <td>
+                          <b>{r.disk_used_gb} GB</b>
+                        </td>
+                        <td>
+                          <span style={{ fontWeight: 700, color: r.disk_delta_gb <= -1 ? '#cf3861' : '#15803d' }}>
+                            {r.disk_delta_gb > 0 ? `+${r.disk_delta_gb}` : r.disk_delta_gb} GB
+                          </span>
+                          {r.drop_percent > 0 && (
+                            <div style={{ fontSize: 11, color: '#cf3861' }}>▼ -{r.drop_percent}%</div>
+                          )}
+                        </td>
+                        <td>
+                          <span className={`badge badge-${r.latest_job_status}`}>{r.latest_job_status}</span>
+                        </td>
+                        <td className="mono" style={{ fontSize: 11 }}>
+                          {r.last_seen ? r.last_seen.replace('T', ' ').slice(0, 19) : '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         {tab === 'audit' && (

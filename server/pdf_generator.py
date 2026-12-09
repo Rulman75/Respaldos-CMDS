@@ -350,3 +350,99 @@ def generate_acta_pdf(
 
     doc.build(elements)
     return output_path
+
+
+def generate_data_loss_report_pdf(output_path: Path, *, rows: list[dict], min_drop_gb: float, generated_by: str) -> Path:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    content_w = 18.0 * cm
+    doc = SimpleDocTemplate(
+        str(output_path),
+        pagesize=LETTER,
+        rightMargin=1.8 * cm,
+        leftMargin=1.8 * cm,
+        topMargin=1.5 * cm,
+        bottomMargin=1.6 * cm,
+        title="Reporte de Variacion de Almacenamiento - CMDS",
+    )
+
+    styles = getSampleStyleSheet()
+    title_st = ParagraphStyle("RepTitle", parent=styles["Heading1"], fontName="Helvetica-Bold", fontSize=13, leading=16, textColor=colors.HexColor("#002f4d"), spaceAfter=3)
+    sub_st = ParagraphStyle("RepSub", parent=styles["Normal"], fontSize=8.5, leading=12, textColor=colors.HexColor("#4a607a"))
+    cell_h = ParagraphStyle("RepH", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=7.8, leading=10, textColor=colors.white)
+    cell_v = ParagraphStyle("RepV", parent=styles["Normal"], fontName="Helvetica", fontSize=7.8, leading=10, textColor=colors.HexColor("#1e293b"))
+    cell_red = ParagraphStyle("RepR", parent=cell_v, fontName="Helvetica-Bold", textColor=colors.HexColor("#cf3861"))
+
+    elements = []
+    ribbon = Table([["", "", "", ""]], colWidths=[content_w * 0.68, content_w * 0.1066, content_w * 0.1067, content_w * 0.1067], rowHeights=[0.18 * cm])
+    ribbon.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#016098")),
+        ("BACKGROUND", (1, 0), (1, 0), colors.HexColor("#39babd")),
+        ("BACKGROUND", (2, 0), (2, 0), colors.HexColor("#f7a516")),
+        ("BACKGROUND", (3, 0), (3, 0), colors.HexColor("#eb567f")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    elements.append(ribbon)
+    elements.append(Spacer(1, 8))
+
+    now_str = datetime.utcnow().strftime("%d-%m-%Y %H:%M UTC")
+    header_left = [
+        Paragraph("REPORTE DE CONTROL DE VARIACIÓN DE INFORMACIÓN EN EQUIPOS", title_st),
+        Paragraph(
+            f"CMDS Antofagasta — Casa Central | Generado: {now_str} por <b>{escape(generated_by)}</b><br/>"
+            f"Filtro aplicado: reducción &ge; {min_drop_gb} GB respecto al registro inicial | Equipos listados: <b>{len(rows)}</b>",
+            sub_st,
+        ),
+    ]
+    if LOGO_PATH.exists():
+        with PILImage.open(LOGO_PATH) as im:
+            iw, ih = im.size
+        lh = 1.8 * cm
+        lw = lh * (iw / ih)
+        logo = Image(str(LOGO_PATH), width=lw, height=lh)
+        logo.hAlign = "RIGHT"
+        lcol = max(lw + 0.4 * cm, 2.6 * cm)
+        ht = Table([[header_left, logo]], colWidths=[content_w - lcol, lcol])
+        ht.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+        elements.append(ht)
+    else:
+        elements.extend(header_left)
+
+    elements.append(Spacer(1, 10))
+
+    table_data = [[
+        _p("Equipo", cell_h),
+        _p("Usuario AD / Depto", cell_h),
+        _p("Categoría", cell_h),
+        _p("Inicial (GB)", cell_h),
+        _p("Actual (GB)", cell_h),
+        _p("Variación", cell_h),
+        _p("Respaldo", cell_h),
+    ]]
+    for r in rows:
+        delta = r.get("disk_delta_gb", 0)
+        delta_txt = f"{delta:+.2f} GB ({r.get('drop_percent', 0)}%)"
+        table_data.append([
+            _p(r.get("hostname", "—"), cell_v),
+            _p(f"{r.get('ad_user') or '—'} / {r.get('department') or '—'}", cell_v),
+            _p(r.get("category", "—"), cell_v),
+            _p(f"{r.get('initial_disk_used_gb', 0):.2f}", cell_v),
+            _p(f"{r.get('disk_used_gb', 0):.2f}", cell_v),
+            _p(delta_txt, cell_red if delta <= -1.0 else cell_v),
+            _p(r.get("latest_job_status", "Sin respaldo"), cell_v),
+        ])
+
+    tbl = Table(table_data, colWidths=[2.6 * cm, 4.3 * cm, 2.2 * cm, 2.0 * cm, 2.0 * cm, 2.8 * cm, 2.1 * cm], repeatRows=1)
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#016098")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    elements.append(tbl)
+    doc.build(elements)
+    return output_path
