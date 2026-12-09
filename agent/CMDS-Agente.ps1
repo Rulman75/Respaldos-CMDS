@@ -59,30 +59,57 @@ function Invoke-ApiJson {
         [object]$Body = $null,
         [int]$MaxRetries = 6
     )
-    $headers = @{ "X-Agent-Token" = $AgentToken }
     $uri = "$ServerUrl$Path"
-    $lastErr = $null
+    $lastErr = ""
     for ($attempt = 1; $attempt -le $MaxRetries; $attempt++) {
+        $handler = $null
+        $client = $null
+        $req = $null
+        $resp = $null
         try {
+            # Usar HttpClient fresco con ConnectionClose=$true evita el bug de HttpWebRequest/Invoke-RestMethod
+            # ("Una conexión que se esperaba que se mantuviera activa fue cerrada por el servidor") en PowerShell 5.1.
+            $handler = New-Object System.Net.Http.HttpClientHandler
+            if ($Config.verify_ssl -eq $false) {
+                $handler.ServerCertificateCustomValidationCallback = [System.Net.Http.HttpClientHandler]::DangerousAcceptAnyServerCertificateValidator
+            }
+            $client = New-Object System.Net.Http.HttpClient($handler)
+            $client.Timeout = [TimeSpan]::FromMinutes(10)
+            $client.DefaultRequestHeaders.Add("X-Agent-Token", $AgentToken)
+            $client.DefaultRequestHeaders.ConnectionClose = $true
+
+            $httpMethod = New-Object System.Net.Http.HttpMethod($Method.ToUpperInvariant())
+            $req = New-Object System.Net.Http.HttpRequestMessage($httpMethod, $uri)
             if ($null -ne $Body) {
                 $json = $Body | ConvertTo-Json -Depth 6 -Compress
-                return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec 300 -DisableKeepAlive
-            } else {
-                return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -TimeoutSec 300 -DisableKeepAlive
+                $req.Content = New-Object System.Net.Http.StringContent($json, [System.Text.Encoding]::UTF8, "application/json")
+            }
+
+            $resp = $client.SendAsync($req).GetAwaiter().GetResult()
+            $respText = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $statusCode = [int]$resp.StatusCode
+            if ($resp.IsSuccessStatusCode) {
+                if ([string]::IsNullOrWhiteSpace($respText)) { return $null }
+                return ($respText | ConvertFrom-Json)
+            }
+            $lastErr = "HTTP $statusCode : $respText"
+            if ($statusCode -in @(400, 401, 403, 404, 409, 422, 507)) {
+                throw "Transferencia detenida ($statusCode): $respText"
             }
         } catch {
-            $lastErr = $_
-            $statusCode = 0
-            try { $statusCode = [int]$_.Exception.Response.StatusCode } catch { }
-            if ($statusCode -in @(400, 401, 403, 404, 409, 422, 507)) {
-                throw
-            }
-            if ($attempt -lt $MaxRetries) {
-                Start-Sleep -Seconds (3 * $attempt)
-            }
+            $lastErr = $_.Exception.Message
+            if ($lastErr -like "Transferencia detenida*") { throw }
+        } finally {
+            if ($resp) { $resp.Dispose() }
+            if ($req) { $req.Dispose() }
+            if ($client) { $client.Dispose() }
+            if ($handler) { $handler.Dispose() }
+        }
+        if ($attempt -lt $MaxRetries) {
+            Start-Sleep -Seconds (3 * $attempt)
         }
     }
-    throw $lastErr
+    throw "Error de comunicación en $Method $Path tras $MaxRetries intentos: $lastErr"
 }
 
 function Get-FileSha256 {
@@ -215,6 +242,7 @@ function Send-FileResumable {
     $client = New-Object System.Net.Http.HttpClient($handler)
     $client.Timeout = [TimeSpan]::FromMinutes(10)
     $client.DefaultRequestHeaders.Add("X-Agent-Token", $AgentToken)
+    $client.DefaultRequestHeaders.ConnectionClose = $true
 
     # Abrir con FileShare.ReadWrite y reintentos breves por si Sophos Intercept X está escaneando el ZIP recién creado
     $stream = $null
@@ -564,7 +592,8 @@ while ($true) {
             ip_address         = $net.ip
             estimated_files_gb = $estFilesGb
         }
-        if ($hb.latest_agent_sha256 -and ($null -eq $hb.job)) {
+        # Auto-actualizar siempre ANTES de arrancar un trabajo (así aplica correcciones antes de subir)
+        if ($hb.latest_agent_sha256) {
             Try-SelfUpdate -ExpectedSha $hb.latest_agent_sha256
         }
         if ($hb.safety_brake_active) {
