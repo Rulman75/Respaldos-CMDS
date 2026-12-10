@@ -52,6 +52,7 @@ export default function App() {
   const [jobFilterCat, setJobFilterCat] = useState('')
   const [jobFilterProfile, setJobFilterProfile] = useState('')
   const [jobFilterStatus, setJobFilterStatus] = useState('')
+  const [jobFilterOnline, setJobFilterOnline] = useState('')
   const [devSort, setDevSort] = useState({ key: 'estimated_files_gb', dir: 'desc' })
   const [jobSort, setJobSort] = useState({ key: 'id', dir: 'desc' })
   const [lossReport, setLossReport] = useState(null)
@@ -199,6 +200,8 @@ export default function App() {
       if (jobFilterCat && j.category_snapshot !== jobFilterCat) return false
       if (jobFilterProfile && j.profile !== jobFilterProfile) return false
       if (jobFilterStatus && j.status !== jobFilterStatus) return false
+      if (jobFilterOnline === 'ONLINE' && !j.agent_online) return false
+      if (jobFilterOnline === 'OFFLINE' && j.agent_online) return false
       if (jobSearch) {
         const q = jobSearch.toLowerCase()
         const hay =
@@ -1172,7 +1175,16 @@ export default function App() {
                 <option value="ERROR">ERROR</option>
                 <option value="CANCELADO">CANCELADO</option>
               </select>
-              {(jobSearch || jobFilterCat || jobFilterProfile || jobFilterStatus) && (
+              <select
+                value={jobFilterOnline}
+                onChange={(e) => setJobFilterOnline(e.target.value)}
+                title="Filtrar por estado del Agente"
+              >
+                <option value="">Agente: Todos</option>
+                <option value="ONLINE">En línea (Verde)</option>
+                <option value="OFFLINE">Desconectado (Gris)</option>
+              </select>
+              {(jobSearch || jobFilterCat || jobFilterProfile || jobFilterStatus || jobFilterOnline) && (
                 <button
                   className="btn btn-sm"
                   onClick={() => {
@@ -1180,6 +1192,7 @@ export default function App() {
                     setJobFilterCat('')
                     setJobFilterProfile('')
                     setJobFilterStatus('')
+                    setJobFilterOnline('')
                   }}
                 >
                   Limpiar filtros
